@@ -3,6 +3,16 @@ import XCTest
 @testable import StudyLock
 
 final class SessionEngineLifecycleTests: XCTestCase {
+    @MainActor
+    private struct LifecycleTestFixture {
+        let container: ModelContainer
+        let context: ModelContext
+        let persistence: ConfigurablePersistenceService
+        let snapshotStore: ConfigurableSnapshotStore
+        let clock: MockClockSource
+        let engine: SessionEngine
+    }
+
     private func makeSnapshotURL() -> (tempDir: URL, snapshotURL: URL) {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("StudyLockLifecycleTests-\(UUID().uuidString)", isDirectory: true)
@@ -10,12 +20,12 @@ final class SessionEngineLifecycleTests: XCTestCase {
     }
 
     @MainActor
-    private func makeEngine(
+    private func makeFixture(
         snapshotURL: URL,
         clock: MockClockSource = MockClockSource(),
         failPersistenceSave: Bool = false,
         failSnapshotSave: Bool = false
-    ) throws -> (SessionEngine, ConfigurablePersistenceService, ConfigurableSnapshotStore, ModelContext) {
+    ) throws -> LifecycleTestFixture {
         let container = try PersistenceContainer.makeContainer(inMemory: true)
         let context = container.mainContext
         let persistence = ConfigurablePersistenceService(modelContext: context)
@@ -28,7 +38,14 @@ final class SessionEngineLifecycleTests: XCTestCase {
             clock: clock,
             tickInterval: .seconds(60)
         )
-        return (engine, persistence, snapshotStore, context)
+        return LifecycleTestFixture(
+            container: container,
+            context: context,
+            persistence: persistence,
+            snapshotStore: snapshotStore,
+            clock: clock,
+            engine: engine
+        )
     }
 
     @MainActor
@@ -38,7 +55,10 @@ final class SessionEngineLifecycleTests: XCTestCase {
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = MockClockSource(now: start, continuousUptimeSeconds: 1_000, bootSessionID: "BOOT-A")
-        let (engine, persistence, snapshotStore, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let persistence = fixture.persistence
+        let snapshotStore = fixture.snapshotStore
 
         let draft = SessionConfigurationDraft(
             name: "  Algorithms Study  ",
@@ -76,7 +96,8 @@ final class SessionEngineLifecycleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let clock = MockClockSource()
-        let (engine, _, _, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
 
         let invalidDraft = SessionConfigurationDraft(name: "   ", durationMinutes: 2)
         XCTAssertThrowsError(try engine.startSession(from: invalidDraft)) { error in
@@ -105,7 +126,10 @@ final class SessionEngineLifecycleTests: XCTestCase {
         let validDraft = SessionConfigurationDraft(name: "Rollback Check", durationMinutes: 25)
 
         // 1. SwiftData save failure
-        let (engine1, persistence1, snapshotStore1, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock, failPersistenceSave: true)
+        let fixture1 = try makeFixture(snapshotURL: snapshotURL, clock: clock, failPersistenceSave: true)
+        let engine1 = fixture1.engine
+        let persistence1 = fixture1.persistence
+        let snapshotStore1 = fixture1.snapshotStore
         XCTAssertThrowsError(try engine1.startSession(from: validDraft)) { error in
             guard case .persistenceFailed = error as? SessionEngineError else {
                 return XCTFail("Expected persistenceFailed error")
@@ -119,7 +143,9 @@ final class SessionEngineLifecycleTests: XCTestCase {
         XCTAssertTrue(try persistence1.fetchAllSessions().isEmpty)
 
         // 2. Snapshot write failure rolls back SwiftData record
-        let (engine2, persistence2, _, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock, failSnapshotSave: true)
+        let fixture2 = try makeFixture(snapshotURL: snapshotURL, clock: clock, failSnapshotSave: true)
+        let engine2 = fixture2.engine
+        let persistence2 = fixture2.persistence
         XCTAssertThrowsError(try engine2.startSession(from: validDraft)) { error in
             guard case .snapshotFailed = error as? SessionEngineError else {
                 return XCTFail("Expected snapshotFailed error")
@@ -138,7 +164,10 @@ final class SessionEngineLifecycleTests: XCTestCase {
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
-        let (engine, persistence, snapshotStore, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let persistence = fixture.persistence
+        let snapshotStore = fixture.snapshotStore
 
         let draft = SessionConfigurationDraft(name: "Quick Dev Test", durationMinutes: 60)
         let record = try engine.startSession(
@@ -183,7 +212,8 @@ final class SessionEngineLifecycleTests: XCTestCase {
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
-        let (engine, _, _, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
 
         let draft = SessionConfigurationDraft(name: "Clock Skew Immunity", durationMinutes: 25)
         let record = try engine.startSession(from: draft, durationSecondsOverride: 30)
@@ -206,7 +236,10 @@ final class SessionEngineLifecycleTests: XCTestCase {
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
-        let (engine, persistence, snapshotStore, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let persistence = fixture.persistence
+        let snapshotStore = fixture.snapshotStore
 
         let draft = SessionConfigurationDraft(name: "Early Exit Test", durationMinutes: 30)
         let record = try engine.startSession(from: draft)
@@ -236,7 +269,9 @@ final class SessionEngineLifecycleTests: XCTestCase {
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = MockClockSource(now: start, continuousUptimeSeconds: 2_000, bootSessionID: "BOOT-1")
-        let (engine, _, snapshotStore, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let snapshotStore = fixture.snapshotStore
 
         let draft = SessionConfigurationDraft(name: "Sleep Wake Session", durationMinutes: 5)
         let record = try engine.startSession(from: draft, durationSecondsOverride: 60)
@@ -270,7 +305,8 @@ final class SessionEngineLifecycleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let clock = MockClockSource()
-        let (engine, _, _, _) = try makeEngine(snapshotURL: snapshotURL, clock: clock)
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
         let coordinator = AppCoordinator(sessionEngine: engine)
 
         XCTAssertFalse(coordinator.visibleSidebarSections.contains(.activeSession))
