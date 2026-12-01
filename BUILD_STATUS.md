@@ -2,29 +2,28 @@
 
 | Field | Value |
 |---|---|
-| **Current Phase** | Phase 1 — Project Foundation (Verified on CI; live macOS GUI launch not verified from Codespace) |
+| **Current Phase** | Phase 2 — Session Functionality & Recovery (CI Build & Unit Tests Verified; Live macOS GUI & Hardware Sleep/Wake Verification Pending) |
 | **Target Platform** | macOS 15.0+ (`arm64` Apple Silicon; target user OS: macOS 26.6.2) |
 | **CI Runner** | GitHub Actions `macos-26` (`macos-26-arm64`, OS `26.7.2` Build `25G332`) |
 | **Toolchain Verified** | `Xcode 26.6` (`17F113`), `Apple Swift 6.3.3` (`Swift 6.0` mode), `XcodeGen 2.48.0`, SDK `macosx26.5` |
-| **Latest CI Run** | [#46614362452](https://github.com/PradeepDev07/StudyLock-app/actions/runs/46614362452) — **Success** (commit `256cc8a`) |
+| **Verified Code & Test CI Run** | [#46630066059](https://github.com/PradeepDev07/StudyLock-app/actions/runs/46630066059) — **Success** (commit `0c8043c`) |
 | **Build Result** | `xcodegen generate` succeeded; Debug test build & Release `arm64` build succeeded with 0 Swift compiler warnings |
-| **Test Result** | `18 / 18` tests passed (`10` in `SessionStateMachineTests`, `8` in `PersistenceAndDraftTests`), `0` failures, `0` skipped |
-| **Latest Artifact** | [`StudyLock-arm64.zip`](https://github.com/PradeepDev07/StudyLock-app/actions/runs/46614362452/artifacts/15470056443) (`387,165` bytes; SHA-256 `c5b5e462759ad70b4c64341d8be3768ceb04719a66b5380c885b715cf2b729a4`) |
+| **Test Result** | `49 / 49` tests passed (`8` in `PersistenceAndDraftTests`, `9` in `SessionClockTests`, `12` in `SessionEngineLifecycleTests`, `10` in `SessionRecoveryAndDashboardTests`, `10` in `SessionStateMachineTests`), `0` failures, `0` skipped |
+| **Latest Verified Artifact** | [`StudyLock-arm64.zip`](https://github.com/PradeepDev07/StudyLock-app/actions/runs/46630066059/artifacts/15477723288) (`551,818` bytes; SHA-256 `8fc0e5a6ed0cc36cc0b7d9999e481888daca69eb2c9ef31f20d4d93adde88aff`) |
 
-## Features Verified (Phase 1 Scope)
-- **Project Scaffolding & CI:** `XcodeGen` (`project.yml`) generates `StudyLock` and `StudyLockTests`; GitHub Actions CI builds, tests, ad-hoc signs (`codesign --verify --strict`), and packages `StudyLock-arm64.zip` + `.sha256`.
-- **`SessionState` & `SessionStateMachine`:** Exhaustive transition validation, guardian authorization check, configuration cancellation, and recovery state initialization verified across 10 unit tests.
-- **Models & Validation:** `SessionConfigurationDraft` (including `goal`, duration `5...720` min, scheduled start validation), `AllowedWebsiteEntry` normalization & domain validation, `StudySessionRecord` creation & focused-time bounds verified by unit tests.
-- **SwiftData Persistence:** `PersistenceContainer` (in-memory and disk-backed restart recovery) and idempotent `SeedDataProvider` (4 default presets + `AppPreferences`) verified by unit tests.
-- **Coordinator Logic:** `AppCoordinator` navigation, preferences defaults, cancellation, and onboarding completion verified by unit tests.
+## Features Verified (Phase 1 + Phase 2 Scope)
+- **Project Scaffolding & CI:** `XcodeGen` (`project.yml`) generates `StudyLock` and `StudyLockTests`; GitHub Actions `macos-26` builds, unit-tests, ad-hoc signs (`codesign --verify --strict`), and packages `StudyLock-arm64.zip` + `.sha256`.
+- **Session Lifecycle (`SessionEngine`):** Session validation, active-session conflict prevention, SwiftData + snapshot transactional startup/rollback, idempotent completion, completion persistence rollback with throttled retry (`15s` cooldown + explicit `retryPendingCompletion()`), and `AppCoordinator` navigation/error surfacing (`displayedErrorMessage`, cross-tab `SessionCompletionView` routing).
+- **Timestamp Clock (`ClockSource` / `SessionClockMonitor`):** `SystemClockSource` (`Date`, `mach_continuous_time()`, `kern.bootuuid`), drift-free `SessionTimingCalculator` (immune to forward/backward same-boot wall-clock jumps with reboot fallback), single-task `SessionClockMonitor`, and automated `SessionClockMonitor -> SessionEngine` expiration.
+- **Persistence & Crash Recovery (`ActiveSessionSnapshotStore` / `SessionPersistenceService`):** Versioned atomic JSON `active_session.json` snapshots (`schemaVersion == 1`), SwiftData `SwiftDataSessionPersistenceService`, launch recovery across restarts/crashes/expired-while-closed/missing or corrupted snapshots/missing `startedAt`/duplicate active records, and surfaced recovery/snapshot errors.
+- **System Lifecycle Bridging (`SystemLifecycleMonitor`):** Synchronous main-thread `NSWorkspace.willSleepNotification`, `NSWorkspace.didWakeNotification`, `NSApplication.didBecomeActiveNotification`, and idempotent `NSApplication.willTerminateNotification` handling tested with injected notification centers.
+- **Dashboard, History & Dev Mode:** `DashboardMetrics` real SwiftData totals (excluding active/unstarted/cancelled), `ActiveSessionView`, `SessionCompletionView`, deduplicated `HistoryView`, Presets CRUD, and `DEV / TESTING ONLY` 10s/30s/60s test sessions.
+- **Scheduled Start Status:** Explicitly deferred past Phase 2; interactive scheduling controls are removed from `SessionSetupView` and `SessionEngine.startSession` rejects `hasScheduledStart == true`.
 
-## Incomplete / Deferred to Later Phases (Not Phase 1 Scope)
-- **Phase 2:** Live `SessionEngine`, `SessionClockMonitor` (`CLOCK_CONTINUOUS_RAW` + sleep/wake), `ActiveLockSnapshotStore`, active countdown HUD, and actual session execution/completion from UI (`Start Session` button is explicitly labeled `Enables in Phase 2`).
-- **Phases 3–5:** Built-in `WKWebView` restricted browser (placeholder view only), Guardian exit authentication, and unsandboxed `NSWorkspace` App Guard / Focus Kiosk enforcement.
+## Deferred to Later Phases (Not Phase 2 Scope)
+- **Phases 3–5:** Built-in `WKWebView` restricted browser (placeholder view only), Guardian password/keychain exit authentication, and unsandboxed `NSWorkspace` App Guard / Focus Kiosk enforcement.
+- **Scheduled Future Start:** Deferred from Phase 2 (`Coming Later` notice in `SessionSetupView`).
 
 ## Known Limitations & Unverified Items
-- **Interactive GUI Runtime Verification:** Developing in Linux GitHub Codespaces (`x86_64`) without a live macOS desktop means interactive SwiftUI window rendering, `NSOpenPanel`, and physical launch on macOS 26.6.2 are **NOT VERIFIED** here and should be smoke-tested using the CI artifact on the target MacBook Air M1.
-- **Xcode Build Log Notice:** `appintentsmetadataprocessor` logs `Metadata extraction skipped. No AppIntents.framework dependency found.` during Release/Debug builds (benign Xcode 26 tool message; no App Intents are used in Phase 1).
-
-## Next Phase Recommendation
-Proceed to **Phase 2 — Session Functionality & Recovery** (`SessionClockMonitor`, `SessionEngine`, `ActiveLockSnapshotStore`, active countdown HUD, completion screen, and live session history persistence), after optionally smoke-testing the Phase 1 CI `.app` artifact on your Mac.
+- **Interactive macOS GUI & Hardware Verification:** Developing in Linux GitHub Codespaces (`x86_64`) without a live macOS desktop means SwiftUI rendering, `NSOpenPanel`, live 1-second UI updates, real force-quit recovery, and physical MacBook Air M1 (`macOS 26.6.2`) lid-close sleep/wake cycles are **NOT VERIFIED** by CI and require manual verification using the `StudyLock-arm64.zip` artifact.
+- **Xcode Build Log Notice:** `appintentsmetadataprocessor` logs `Metadata extraction skipped. No AppIntents.framework dependency found.` during Release/Debug builds (benign Xcode 26 tool message; no App Intents are used).

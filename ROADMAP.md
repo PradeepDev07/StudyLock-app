@@ -15,13 +15,16 @@
 - [x] Implement Phase 1 views: Onboarding/Welcome, Dashboard, Session Configuration UI, Presets Overview, History shell, Browser preview shell, Settings
 - [x] Build and run `StudyLockTests` on GitHub Actions `macos-26` (`18/18` passing in run `#46614362452`)
 
-## Phase 2 — Session Functionality & Recovery
-- [ ] Implement `SessionClockMonitor` (timestamp + `CLOCK_CONTINUOUS_RAW` + `willSleep`/`didWake` + `kern.bootuuid` handling)
-- [ ] Implement `SessionEngine` lifecycle (start, active countdown, scheduled start, normal completion, history persistence)
-- [ ] Implement `ActiveLockSnapshotStore` (atomic JSON persistence for crash / 5 AM shutdown recovery)
-- [ ] Implement Presets CRUD (Backend Development, DSA Practice, Exam Preparation, Deep Work, Custom)
-- [ ] Implement Active Locked Session HUD, Session Completion screen, and Session History view
-- [ ] Add comprehensive SessionEngine & recovery unit tests + verify CI build
+## Phase 2 — Session Functionality & Recovery (CI Verified; Manual Mac Smoke & Sleep/Wake Pending)
+- [x] Implement `ClockSource` (`SystemClockSource` using `Date` + `mach_continuous_time()` + `kern.bootuuid`) & `SessionClockMonitor`
+- [x] Implement `SystemLifecycleMonitor` (`NSWorkspace.willSleepNotification` / `didWakeNotification`, `didBecomeActive`, idempotent `willTerminate`)
+- [x] Implement `SessionEngine` lifecycle (start, timestamp countdown, normal/dev-early completion, retry throttling, error visibility, history persistence)
+- [x] Implement `ActiveSessionSnapshotStore` (versioned atomic JSON `active_session.json` persistence for crash / restart / 5 AM shutdown recovery)
+- [x] Implement Presets CRUD (Backend Development, DSA Practice, Exam Preparation, Deep Work, Custom)
+- [x] Implement Active Locked Session HUD (`ActiveSessionView`), `SessionCompletionView` (cross-tab routing), Dashboard live metrics, and `HistoryView`
+- [x] Add comprehensive `SessionEngine`, clock, recovery, and lifecycle unit tests (`49/49` passing in CI run `#46630066059`)
+- [ ] Deferred beyond Phase 2: Scheduled future start execution (marked `Coming Later` in `SessionSetupView`)
+- [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`): live GUI, force-quit recovery, and hardware sleep/wake cycles
 
 ## Phase 3 — Built-in Restricted Browser (`WKWebView`)
 - [ ] Implement `DomainRuleMatcher` (strict URL normalization, IDN/punycode handling, optional subdomain matching)
