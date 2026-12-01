@@ -34,7 +34,7 @@ enum PersistenceContainer {
         return try ModelContainer(for: schema, configurations: [configuration])
     }
 
-    static func resolveApplicationSupportDirectory() throws -> URL {
+    nonisolated static func resolveApplicationSupportDirectory() throws -> URL {
         let fileManager = FileManager.default
         let baseURL = try fileManager.url(
             for: .applicationSupportDirectory,
