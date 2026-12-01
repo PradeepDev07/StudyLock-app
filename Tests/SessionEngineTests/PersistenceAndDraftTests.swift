@@ -199,7 +199,15 @@ final class PersistenceAndDraftTests: XCTestCase {
         prefs.defaultDurationMinutes = 75
         prefs.defaultStrictness = .strictSingleApp
 
-        let coordinator = AppCoordinator()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockCoordinatorTests-\(UUID().uuidString)", isDirectory: true)
+        let snapshotURL = tempDir.appendingPathComponent("active_session.json", isDirectory: false)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistenceService = SwiftDataSessionPersistenceService(modelContext: context)
+        let snapshotStore = ActiveSessionSnapshotStore(fileURL: snapshotURL)
+        let engine = SessionEngine(persistenceService: persistenceService, snapshotStore: snapshotStore)
+        let coordinator = AppCoordinator(sessionEngine: engine)
         XCTAssertEqual(coordinator.currentState, .idle)
         XCTAssertEqual(coordinator.selectedSection, .dashboard)
 

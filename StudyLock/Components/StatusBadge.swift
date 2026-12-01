@@ -38,4 +38,28 @@ struct StatusBadge: View {
                     .fill(tone.background)
             )
     }
+
+    static func forSession(_ session: StudySessionRecord) -> StatusBadge {
+        if session.state.isLocked && session.endedAt == nil {
+            return StatusBadge(title: "Active", systemImage: "lock.fill", tone: .accent)
+        }
+        switch session.endReason {
+        case .completedNormally, .recoveredExpired:
+            return StatusBadge(
+                title: session.endReason?.displayTitle ?? "Completed",
+                systemImage: "checkmark.circle.fill",
+                tone: .success
+            )
+        case .endedEarlyInDevelopment, .guardianUnlocked:
+            return StatusBadge(
+                title: session.endReason?.displayTitle ?? "Ended Early",
+                systemImage: "flag.slash",
+                tone: .warning
+            )
+        case .cancelledBeforeStart:
+            return StatusBadge(title: "Cancelled", systemImage: "xmark.circle", tone: .neutral)
+        case .none:
+            return StatusBadge(title: session.state.displayTitle, systemImage: "clock", tone: .neutral)
+        }
+    }
 }

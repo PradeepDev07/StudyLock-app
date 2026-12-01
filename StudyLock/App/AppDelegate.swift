@@ -9,6 +9,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
 
+        if coordinator.allowDevelopmentQuit {
+            return .terminateNow
+        }
+
         coordinator.showingQuitBlockedNotice = true
         NSApp.activate(ignoringOtherApps: true)
         return .terminateCancel
@@ -16,5 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.sessionEngine.handleAppWillTerminate()
     }
 }

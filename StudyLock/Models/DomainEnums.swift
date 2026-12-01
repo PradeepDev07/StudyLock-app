@@ -58,4 +58,15 @@ enum SessionEndReason: String, Codable, Sendable {
     case guardianUnlocked
     case cancelledBeforeStart
     case recoveredExpired
+    case endedEarlyInDevelopment
+
+    var displayTitle: String {
+        switch self {
+        case .completedNormally: "Completed"
+        case .guardianUnlocked: "Guardian Unlocked"
+        case .cancelledBeforeStart: "Cancelled"
+        case .recoveredExpired: "Completed (Recovered)"
+        case .endedEarlyInDevelopment: "Ended Early (Dev)"
+        }
+    }
 }

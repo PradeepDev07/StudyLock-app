@@ -133,19 +133,25 @@ final class StudySessionRecord {
 
     static func create(
         from draft: SessionConfigurationDraft,
+        durationSecondsOverride: TimeInterval? = nil,
         state: SessionState = .idle,
         now: Date = Date()
     ) throws -> StudySessionRecord {
-        let errors = draft.validationErrors(now: now)
+        let isOverride = durationSecondsOverride != nil
+        var errors = draft.validationErrors(now: now, bypassDurationRange: isOverride)
+        if let durationSecondsOverride, (!durationSecondsOverride.isFinite || durationSecondsOverride <= 0) {
+            errors.append("Duration must be greater than 0 seconds.")
+        }
         guard errors.isEmpty else {
             throw SessionRecordValidationError.invalidConfiguration(errors)
         }
 
+        let resolvedDuration = durationSecondsOverride ?? TimeInterval(draft.durationMinutes * 60)
         return StudySessionRecord(
             name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             goal: draft.goal.trimmingCharacters(in: .whitespacesAndNewlines),
             presetName: draft.sourcePresetName,
-            durationSeconds: TimeInterval(draft.durationMinutes * 60),
+            durationSeconds: resolvedDuration,
             strictness: draft.strictness,
             state: state,
             scheduledStartAt: draft.hasScheduledStart ? draft.scheduledStartAt : nil,

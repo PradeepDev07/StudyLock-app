@@ -105,18 +105,35 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
         self.sourcePresetName = sourcePresetName
     }
 
-    func validationErrors(now: Date = Date()) -> [String] {
+    func validationErrors(now: Date = Date(), bypassDurationRange: Bool = false) -> [String] {
         var errors: [String] = []
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             errors.append("Session name cannot be empty.")
         }
-        if durationMinutes < Self.minimumDurationMinutes || durationMinutes > Self.maximumDurationMinutes {
+        if !bypassDurationRange && (durationMinutes < Self.minimumDurationMinutes || durationMinutes > Self.maximumDurationMinutes) {
             errors.append("Duration must be between \(Self.minimumDurationMinutes) and \(Self.maximumDurationMinutes) minutes.")
         }
         if hasScheduledStart && scheduledStartAt <= now {
             errors.append("Scheduled start time must be in the future.")
         }
         return errors
+    }
+}
+
+/// Development-only shortened session durations strictly separated from production presets.
+enum DevelopmentDurationOption: Int, CaseIterable, Identifiable, Sendable {
+    case tenSeconds = 10
+    case thirtySeconds = 30
+    case sixtySeconds = 60
+
+    var id: Int { rawValue }
+
+    var durationSeconds: TimeInterval {
+        TimeInterval(rawValue)
+    }
+
+    var title: String {
+        "\(rawValue)s (Dev)"
     }
 }
 

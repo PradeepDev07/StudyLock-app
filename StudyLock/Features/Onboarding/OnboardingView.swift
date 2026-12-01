@@ -22,7 +22,7 @@ struct OnboardingView: View {
                         .font(StudyLockTypography.pageTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
 
-                    Text("Personal macOS study focus and accountability built natively for Apple Silicon (Phase 1 Foundation).")
+                    Text("Personal macOS study focus and accountability built natively for Apple Silicon (Phase 2 Session Engine).")
                         .font(StudyLockTypography.body)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -37,8 +37,8 @@ struct OnboardingView: View {
                     )
                     featureCard(
                         icon: "timer",
-                        title: "Session Locking & Recovery (Phase 2)",
-                        description: "Live countdown execution, crash/sleep recovery, and session history tracking will arrive in Phase 2."
+                        title: "Session Locking & Recovery (Available Now)",
+                        description: "Timestamp-accurate countdown execution, sleep/wake recalculation, crash/restart recovery, and session history tracking."
                     )
                     featureCard(
                         icon: "globe",

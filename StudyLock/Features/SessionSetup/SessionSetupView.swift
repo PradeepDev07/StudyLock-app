@@ -12,7 +12,7 @@ struct SessionSetupView: View {
     @State private var websiteValidationError: String?
     @State private var customDurationText = ""
     @State private var customPresetSavedNotice: String?
-    @State private var phaseNoticeVisible = false
+    @State private var showingDeveloperTesting = false
 
     private let durationPresets = [25, 45, 60, 90, 120]
 
@@ -37,6 +37,10 @@ struct SessionSetupView: View {
             errors.append(parseError)
         }
         return errors
+    }
+
+    private var devOverrideValidationErrors: [String] {
+        coordinator.sessionDraft.validationErrors(bypassDurationRange: true)
     }
 
     var body: some View {
@@ -64,6 +68,8 @@ struct SessionSetupView: View {
 
             sessionSummaryCard
 
+            developerTestingCard
+
             actionFooterCard
         }
         .onAppear {
@@ -90,11 +96,6 @@ struct SessionSetupView: View {
             Button("OK") { customPresetSavedNotice = nil }
         } message: {
             Text(customPresetSavedNotice ?? "")
-        }
-        .alert("Session Engine Ready in Phase 2", isPresented: $phaseNoticeVisible) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Session configuration validated cleanly. Live countdown locking, recovery snapshots, and session execution will be enabled in Phase 2.")
         }
     }
 
@@ -225,6 +226,10 @@ struct SessionSetupView: View {
                         displayedComponents: [.date, .hourAndMinute]
                     )
                     .disabled(!isEditable)
+
+                    Text("Note: In Phase 2, clicking Start Study Session begins the session immediately using the current timestamp.")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.tertiaryText)
                 }
             }
         }
@@ -504,6 +509,43 @@ struct SessionSetupView: View {
         }
     }
 
+    private var developerTestingCard: some View {
+        CardContainer(padding: StudyLockSpacing.md) {
+            DisclosureGroup(isExpanded: $showingDeveloperTesting) {
+                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                    Text("Use shortened durations strictly for Phase 2 development testing of countdown, auto-completion, crash snapshots, and sleep/wake recovery. Production sessions always use the 5–720 minute configuration above.")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                        .padding(.top, StudyLockSpacing.xs)
+
+                    HStack(spacing: StudyLockSpacing.sm) {
+                        ForEach(DevelopmentDurationOption.allCases) { option in
+                            Button {
+                                coordinator.startSession(durationSecondsOverride: option.durationSeconds)
+                            } label: {
+                                Label("Start \(option.title)", systemImage: "hare.fill")
+                            }
+                            .buttonStyle(SecondaryActionButtonStyle())
+                            .disabled(!isEditable || !devOverrideValidationErrors.isEmpty)
+                            .accessibilityLabel("Start \(option.rawValue) second development test session")
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: StudyLockSpacing.sm) {
+                    StatusBadge(
+                        title: "DEV / TESTING ONLY",
+                        systemImage: "wrench.and.screwdriver.fill",
+                        tone: .warning
+                    )
+                    Text("Shortened Test Sessions (10s / 30s / 60s)")
+                        .font(StudyLockTypography.bodyMedium)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                }
+            }
+        }
+    }
+
     private var actionFooterCard: some View {
         CardContainer(padding: StudyLockSpacing.md) {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
@@ -525,12 +567,13 @@ struct SessionSetupView: View {
                     Spacer()
 
                     Button {
-                        phaseNoticeVisible = true
+                        coordinator.startSession()
                     } label: {
-                        Label("Start Session (Enables in Phase 2)", systemImage: "lock.fill")
+                        Label("Start Study Session", systemImage: "lock.fill")
                     }
                     .buttonStyle(PrimaryActionButtonStyle(tint: StudyLockTheme.activeEmerald))
                     .disabled(!isEditable || !validationErrors.isEmpty)
+                    .accessibilityLabel("Start Study Session")
                 }
             }
         }

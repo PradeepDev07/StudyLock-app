@@ -4,6 +4,7 @@ import SwiftData
 
 enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
     case dashboard
+    case activeSession
     case sessionSetup
     case presets
     case browser
@@ -15,6 +16,7 @@ enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .dashboard: "Dashboard"
+        case .activeSession: "Active Session"
         case .sessionSetup: "New Session"
         case .presets: "Presets"
         case .browser: "Restricted Browser"
@@ -26,6 +28,7 @@ enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
     var systemImage: String {
         switch self {
         case .dashboard: "square.grid.2x2"
+        case .activeSession: "timer"
         case .sessionSetup: "plus.circle"
         case .presets: "slider.horizontal.3"
         case .browser: "globe"
@@ -39,21 +42,55 @@ enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
 @Observable
 final class AppCoordinator {
     var selectedSection: AppNavigationSection = .dashboard
-    private(set) var stateMachine = SessionStateMachine(initialState: .idle)
+    let sessionEngine: SessionEngine
     var sessionDraft = SessionConfigurationDraft()
     var lastErrorMessage: String?
     var showingQuitBlockedNotice = false
+    var allowDevelopmentQuit = false
+
+    init(sessionEngine: SessionEngine) {
+        self.sessionEngine = sessionEngine
+    }
 
     var currentState: SessionState {
-        stateMachine.currentState
+        sessionEngine.currentState
     }
 
     var isSessionLocked: Bool {
-        stateMachine.currentState.isLocked
+        sessionEngine.hasActiveSession || sessionEngine.currentState.isLocked
+    }
+
+    var visibleSidebarSections: [AppNavigationSection] {
+        AppNavigationSection.allCases.filter { section in
+            switch section {
+            case .activeSession:
+                sessionEngine.hasActiveSession || sessionEngine.lastCompletedSession != nil
+            case .sessionSetup:
+                !sessionEngine.hasActiveSession
+            default:
+                true
+            }
+        }
+    }
+
+    func performLaunchRecovery() {
+        let outcome = sessionEngine.recoverOnLaunch()
+        switch outcome {
+        case .restoredActive, .completedExpired:
+            selectedSection = .activeSession
+        case let .failed(error):
+            lastErrorMessage = error.localizedDescription
+        case .none, .recoveredFromInvalidSnapshot:
+            break
+        }
     }
 
     func openNewSession(from preset: SessionPreset? = nil, preferences: AppPreferences? = nil) {
-        guard stateMachine.currentState.isConfigurationEditable else { return }
+        guard !sessionEngine.hasActiveSession else {
+            selectedSection = .activeSession
+            return
+        }
+        guard sessionEngine.currentState.isConfigurationEditable else { return }
 
         if let preset {
             sessionDraft = preset.toDraft()
@@ -71,23 +108,53 @@ final class AppCoordinator {
             )
         }
 
-        enterConfiguringState(reason: "Opened session setup")
+        sessionEngine.enterConfiguration()
         selectedSection = .sessionSetup
     }
 
     func handleSectionSelectionChanged(to section: AppNavigationSection) {
         if section == .sessionSetup {
-            enterConfiguringState(reason: "Selected session setup")
+            if sessionEngine.hasActiveSession {
+                selectedSection = .activeSession
+                return
+            }
+            sessionEngine.enterConfiguration()
         }
     }
 
     func cancelConfiguration() {
-        guard stateMachine.currentState.isConfigurationEditable else { return }
-        if stateMachine.currentState == .configuring {
-            performTransition(to: .idle, reason: "Cancelled configuration")
-        }
+        guard sessionEngine.currentState.isConfigurationEditable else { return }
+        sessionEngine.cancelConfiguration()
         sessionDraft = SessionConfigurationDraft()
         selectedSection = .dashboard
+    }
+
+    func startSession(durationSecondsOverride: TimeInterval? = nil) {
+        do {
+            _ = try sessionEngine.startSession(
+                from: sessionDraft,
+                durationSecondsOverride: durationSecondsOverride
+            )
+            lastErrorMessage = nil
+            selectedSection = .activeSession
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    func endSessionEarlyInDevelopment() {
+        do {
+            _ = try sessionEngine.completeActiveSession(reason: .endedEarlyInDevelopment)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    func dismissCompletedSession(goToHistory: Bool = false) {
+        sessionEngine.clearCompletedBanner()
+        sessionDraft = SessionConfigurationDraft()
+        selectedSection = goToHistory ? .history : .dashboard
     }
 
     func completeOnboarding(preferences: AppPreferences?, context: ModelContext) {
@@ -99,21 +166,6 @@ final class AppCoordinator {
     func saveContext(_ context: ModelContext) {
         do {
             try context.save()
-            lastErrorMessage = nil
-        } catch {
-            lastErrorMessage = error.localizedDescription
-        }
-    }
-
-    private func enterConfiguringState(reason: String) {
-        if stateMachine.currentState == .idle || stateMachine.currentState == .unlocked {
-            performTransition(to: .configuring, reason: reason)
-        }
-    }
-
-    private func performTransition(to nextState: SessionState, reason: String) {
-        do {
-            _ = try stateMachine.transition(to: nextState, reason: reason)
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription

@@ -65,16 +65,33 @@ struct RootContainerView: View {
             Text(coordinator.lastErrorMessage ?? "")
         }
         .alert("Quit Blocked While Locked", isPresented: $coordinator.showingQuitBlockedNotice) {
-            Button("OK", role: .cancel) {}
+            Button("Keep Session Running", role: .cancel) {}
+            Button("Quit App (Phase 2 Dev)", role: .destructive) {
+                coordinator.allowDevelopmentQuit = true
+                NSApplication.shared.terminate(nil)
+            }
         } message: {
-            Text("StudyLock cannot be quit normally during an active locked session.")
+            Text("StudyLock intercepts normal quit during an active session. In Phase 2, you can use the dev quit action below to test restart recovery; Phase 4 adds Guardian password protection.")
+        }
+        .alert(
+            "Session Recovery Notice",
+            isPresented: Binding(
+                get: { coordinator.sessionEngine.recoveryNotice != nil },
+                set: { if !$0 { coordinator.sessionEngine.recoveryNotice = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                coordinator.sessionEngine.recoveryNotice = nil
+            }
+        } message: {
+            Text(coordinator.sessionEngine.recoveryNotice ?? "")
         }
     }
 
     private var mainWorkspace: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                List(AppNavigationSection.allCases, selection: $coordinator.selectedSection) { section in
+                List(coordinator.visibleSidebarSections, selection: $coordinator.selectedSection) { section in
                     Label(section.title, systemImage: section.systemImage)
                         .font(StudyLockTypography.bodyMedium)
                         .tag(section)
@@ -113,7 +130,7 @@ struct RootContainerView: View {
                 Spacer()
             }
 
-            Text("Phase 1 Foundation")
+            Text("Phase 2 Session Engine")
                 .font(StudyLockTypography.caption)
                 .foregroundStyle(StudyLockTheme.tertiaryText)
         }
@@ -133,6 +150,8 @@ struct RootContainerView: View {
         switch coordinator.selectedSection {
         case .dashboard:
             DashboardView(coordinator: coordinator)
+        case .activeSession:
+            ActiveSessionContainerView(coordinator: coordinator)
         case .sessionSetup:
             SessionSetupView(coordinator: coordinator)
         case .presets:
