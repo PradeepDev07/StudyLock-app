@@ -50,3 +50,23 @@
 - [ ] Start a session, force-quit StudyLock (`kill -9 <pid>` or Activity Monitor), relaunch StudyLock, and verify the active session and supported restrictions recover accurately (or complete & clean up if the timer expired while closed).
 - [ ] Start a session, close the MacBook Air lid (sleep) for 60+ seconds, wake the laptop, and verify remaining countdown time reflects real elapsed continuous uptime.
 - [ ] Revoke App Guard permission in **Settings** while a session is active and verify App Guard deactivates immediately without crashing.
+
+## 6. Phase 5 — Guardian, Recovery Key, Rate Limiting, Integrity, Audit & Watchdog
+- [ ] Open **Settings > Guardian Authorization & Recovery** and complete **Set Up Guardian Protection**:
+  - [ ] Verify short (< 8 char) or mismatched passwords are rejected.
+  - [ ] Verify the 24-character recovery key displays once, **Copy Key** works, save-confirmation checkbox is required, and wrong recovery-key re-entry is rejected.
+  - [ ] Complete setup and verify Keychain prompts (note any single ad-hoc ACL prompt on first access).
+- [ ] Start a session and verify **Guardian Protected** + **Integrity Verified** badges appear on **Active Session**.
+- [ ] Attempt **Cancel Session**, **Cmd+Q** quit, and **Revoke App Guard** mid-session; verify Guardian password prompt blocks all three until valid password is entered.
+- [ ] Enter wrong Guardian password 3 times, then a 4th time; verify progressive 30s cooldown activates, persists across StudyLock quit/relaunch, and cannot be cleared by changing macOS wall-clock time.
+- [ ] Click **Forgot Password? Use Recovery Key**, enter the saved 24-character recovery key, reset the Guardian password, and confirm the old password no longer works while the new password succeeds.
+- [ ] Test **Change Password**, **Regenerate Recovery Key**, and **Remove Guardian** (confirm removal is blocked while a session is locked and succeeds when idle).
+- [ ] Quit StudyLock cleanly during an active session, manually alter `durationSeconds` in `~/Library/Application Support/StudyLock/active_session.json`, relaunch StudyLock, and verify **Integrity Verification Failed** + **Uncertain** restriction recovery UI appears (without erasing session history).
+- [ ] Open **Settings > View Audit Events** and verify chronological events, valid HMAC chain badge, and zero plaintext passwords, recovery keys, or URLs.
+- [ ] Enable **Optional Relaunch Watchdog** in **Settings**, verify `~/Library/LaunchAgents/com.studylock.watchdog.plist` is created and macOS Login Items notification is transparent, start a session, `kill -9` StudyLock, confirm `launchd` reopens StudyLock (~15s throttle) and recovers the session; then complete the session and click **Disable & Remove Watchdog Plist** to verify clean removal.
+
+---
+
+## Verification Scope Separation
+- **Automated CI Verification:** `xcodegen generate`, Swift 6 strict concurrency compilation, unit tests using `InMemoryKeychainStore`, `MockLaunchctlController`, `MockClockSource`, `MockWorkspaceController`, plus real `WKWebView` / `/System/Applications` / `NSWorkspace.runningApplications` checks.
+- **Not Verified by CI (Manual Mac Only):** Live Legacy Keychain ACL dialogs across ad-hoc rebuilds, live `launchctl` `PathState` relaunch on `kill -9`, live `NSOpenPanel`, physical MacBook Air M1 sleep/wake, and live external browser termination.

@@ -11,6 +11,8 @@ enum SessionEngineError: Error, Equatable, LocalizedError, Sendable {
     case restrictionAuthorizationRequired(String)
     case restrictionActivationFailed(String)
     case restrictionDeactivationFailed(String)
+    case guardianAuthorizationRequired
+    case integrityVerificationFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +36,10 @@ enum SessionEngineError: Error, Equatable, LocalizedError, Sendable {
             "Failed to activate session restrictions: \(detail)"
         case let .restrictionDeactivationFailed(detail):
             "Session ended, but restriction cleanup failed: \(detail)"
+        case .guardianAuthorizationRequired:
+            "Guardian authorization is required to perform this action during a protected session."
+        case let .integrityVerificationFailed(detail):
+            "Session integrity verification failed: \(detail)"
         }
     }
 }

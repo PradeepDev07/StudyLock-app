@@ -6,6 +6,14 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var preferencesList: [AppPreferences]
 
+    @State private var showingGuardianSetup = false
+    @State private var isRegeneratingRecoveryOnly = false
+    @State private var showingChangePassword = false
+    @State private var showingRemoveGuardian = false
+    @State private var showingAuditLog = false
+    @State private var settingsErrorMessage: String?
+    @State private var settingsSuccessMessage: String?
+
     private var preferences: AppPreferences? {
         preferencesList.first
     }
@@ -18,17 +26,55 @@ struct SettingsView: View {
         coordinator.restrictionEngine.authorizationManager
     }
 
+    private var guardian: GuardianAuthorizationService {
+        coordinator.guardianService
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-            Text("Settings & Capabilities")
+            Text("Settings, Security & Capabilities")
                 .font(StudyLockTypography.pageTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
+
+            if let settingsSuccessMessage {
+                CardContainer(padding: StudyLockSpacing.sm) {
+                    HStack {
+                        Label(settingsSuccessMessage, systemImage: "checkmark.circle.fill")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.activeEmerald)
+                        Spacer()
+                        Button("Dismiss") { self.settingsSuccessMessage = nil }
+                            .buttonStyle(SecondaryActionButtonStyle())
+                    }
+                }
+            }
+
+            if let settingsErrorMessage {
+                CardContainer(padding: StudyLockSpacing.sm) {
+                    HStack {
+                        Label(settingsErrorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.dangerCrimson)
+                        Spacer()
+                        Button("Dismiss") { self.settingsErrorMessage = nil }
+                            .buttonStyle(SecondaryActionButtonStyle())
+                    }
+                }
+            }
 
             if let preferences {
                 appearanceAndDefaultsCard(preferences: preferences)
             }
 
+            guardianSecurityCard
+
+            if let preferences {
+                watchdogCard(preferences: preferences)
+            }
+
             authorizationCard
+
+            auditTrailCard
 
             capabilitiesMatrixCard
 
@@ -36,6 +82,37 @@ struct SettingsView: View {
         }
         .onAppear {
             coordinator.restrictionEngine.refreshCapabilities()
+            guardian.refreshConfigurationStatus()
+            coordinator.auditLog.loadAndVerify()
+        }
+        .sheet(isPresented: $showingGuardianSetup) {
+            GuardianSetupSheet(
+                guardianService: guardian,
+                isRegeneratingRecoveryOnly: isRegeneratingRecoveryOnly
+            ) {
+                settingsSuccessMessage = isRegeneratingRecoveryOnly
+                    ? "Recovery key regenerated and verified."
+                    : "Guardian authorization configured and verified."
+                settingsErrorMessage = nil
+            }
+        }
+        .sheet(isPresented: $showingChangePassword) {
+            ChangeGuardianPasswordSheet(guardianService: guardian) {
+                settingsSuccessMessage = "Guardian password updated."
+                settingsErrorMessage = nil
+            }
+        }
+        .sheet(isPresented: $showingRemoveGuardian) {
+            RemoveGuardianSheet(
+                guardianService: guardian,
+                isSessionLocked: coordinator.isSessionLocked
+            ) {
+                settingsSuccessMessage = "Guardian credentials removed from Keychain."
+                settingsErrorMessage = nil
+            }
+        }
+        .sheet(isPresented: $showingAuditLog) {
+            AuditLogView(auditLog: coordinator.auditLog)
         }
     }
 
@@ -119,11 +196,143 @@ struct SettingsView: View {
         }
     }
 
+    private var guardianSecurityCard: some View {
+        let pwdLimit = guardian.passwordRateLimitStatus()
+        let recLimit = guardian.recoveryRateLimitStatus()
+
+        return CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+                HStack {
+                    Text("Guardian Authorization & Recovery")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    StatusBadge(
+                        title: guardian.isConfigured ? "Configured" : "Not Configured",
+                        systemImage: guardian.isConfigured ? "lock.shield.fill" : "shield.slash",
+                        tone: guardian.isConfigured ? .success : .neutral
+                    )
+                }
+
+                Text("Credentials are hashed with PBKDF2-HMAC-SHA256 (310,000 iterations, 32-byte random salt) and stored as verifiers in the Legacy macOS Keychain. Plaintext passwords and recovery keys are never stored.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+
+                HStack(spacing: StudyLockSpacing.sm) {
+                    StatusBadge(
+                        title: guardian.hasRecoveryKey ? "Recovery Key Verified" : "No Recovery Key",
+                        systemImage: "key.fill",
+                        tone: guardian.hasRecoveryKey ? .accent : .neutral
+                    )
+
+                    StatusBadge(
+                        title: pwdLimit.isLockedOut
+                            ? "Password Cooldown: \(Int(ceil(pwdLimit.remainingCooldownSeconds)))s"
+                            : "Rate Limit: \(pwdLimit.freeAttemptsRemaining)/3 free attempts",
+                        systemImage: "clock.badge.exclamationmark",
+                        tone: pwdLimit.isLockedOut ? .danger : .neutral
+                    )
+
+                    if recLimit.failedAttempts > 0 {
+                        StatusBadge(
+                            title: recLimit.isLockedOut
+                                ? "Recovery Cooldown: \(Int(ceil(recLimit.remainingCooldownSeconds)))s"
+                                : "Recovery failures: \(recLimit.failedAttempts)",
+                            systemImage: "key.viewfinder",
+                            tone: recLimit.isLockedOut ? .danger : .warning
+                        )
+                    }
+                }
+
+                Text("Rate-limit policy: 3 free attempts, then progressive cooldowns (30s -> 60s -> 180s -> 300s max for password; 60s -> 180s -> 600s max for recovery key). Never permanently locks you out.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
+
+                HStack(spacing: StudyLockSpacing.sm) {
+                    if !guardian.isConfigured {
+                        Button("Set Up Guardian Protection") {
+                            isRegeneratingRecoveryOnly = false
+                            guardian.cancelPendingSetup()
+                            showingGuardianSetup = true
+                        }
+                        .buttonStyle(PrimaryActionButtonStyle())
+                    } else {
+                        Button("Change Password") {
+                            showingChangePassword = true
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+
+                        Button("Regenerate Recovery Key") {
+                            isRegeneratingRecoveryOnly = true
+                            guardian.cancelPendingSetup()
+                            showingGuardianSetup = true
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+
+                        Button("Remove Guardian", role: .destructive) {
+                            showingRemoveGuardian = true
+                        }
+                        .buttonStyle(DestructiveActionButtonStyle())
+                        .disabled(coordinator.isSessionLocked)
+                    }
+                }
+            }
+        }
+    }
+
+    private func watchdogCard(preferences: AppPreferences) -> some View {
+        let watchdogStatus = coordinator.watchdogService?.status
+
+        return CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+                HStack {
+                    Text("Optional Relaunch Watchdog (LaunchAgent)")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    StatusBadge(
+                        title: (watchdogStatus?.isEnabled ?? false) ? "Enabled (Opt-In)" : "Disabled (Default)",
+                        systemImage: (watchdogStatus?.isEnabled ?? false) ? "arrow.clockwise.circle.fill" : "pause.circle",
+                        tone: (watchdogStatus?.isEnabled ?? false) ? .accent : .neutral
+                    )
+                }
+
+                Text("When enabled, StudyLock writes a transparent LaunchAgent at ~/Library/LaunchAgents/com.studylock.watchdog.plist using PathState KeepAlive so macOS relaunches StudyLock if it crashes or is killed mid-session (15s throttle + automatic loop-breaker if 3 rapid relaunches occur). An administrator can still unload it via launchctl bootout.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+
+                Toggle("Enable LaunchAgent Watchdog during active sessions", isOn: Binding(
+                    get: { preferences.watchdogEnabled },
+                    set: { enabled in
+                        toggleWatchdog(enabled, preferences: preferences)
+                    }
+                ))
+                .disabled(!isEditable)
+
+                if let watchdogStatus, watchdogStatus.isPlistInstalled {
+                    HStack(spacing: StudyLockSpacing.sm) {
+                        StatusBadge(
+                            title: watchdogStatus.isArmed ? "Armed for Active Session" : "Dormant (Idle)",
+                            systemImage: "bolt.shield",
+                            tone: watchdogStatus.isArmed ? .accent : .neutral
+                        )
+
+                        Button("Disable & Remove Watchdog Plist", role: .destructive) {
+                            toggleWatchdog(false, preferences: preferences)
+                        }
+                        .buttonStyle(DestructiveActionButtonStyle())
+                        .disabled(!isEditable)
+                    }
+                }
+            }
+        }
+    }
+
     private var authorizationCard: some View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
                 HStack {
-                    Text("Restriction Authorization")
+                    Text("Restriction Authorization (App Guard)")
                         .font(StudyLockTypography.sectionTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
                     Spacer()
@@ -141,8 +350,13 @@ struct SettingsView: View {
                 HStack(spacing: StudyLockSpacing.sm) {
                     switch authManager.appGuardAuthorization {
                     case .authorized:
-                        Button("Revoke App Guard Permission", role: .destructive) {
-                            authManager.revokeAppGuardAuthorization()
+                        Button(
+                            coordinator.isSessionLocked && guardian.isConfigured
+                                ? "Revoke App Guard (Guardian Auth Required)"
+                                : "Revoke App Guard Permission",
+                            role: .destructive
+                        ) {
+                            coordinator.requestRevokeAppGuardPermission()
                         }
                         .buttonStyle(DestructiveActionButtonStyle())
                     case .notDetermined:
@@ -161,6 +375,27 @@ struct SettingsView: View {
                             .foregroundStyle(StudyLockTheme.dangerCrimson)
                     }
                 }
+            }
+        }
+    }
+
+    private var auditTrailCard: some View {
+        CardContainer {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Security Audit Log")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Text("\(coordinator.auditLog.events.count) recorded event(s) · Chain status: \(coordinator.auditLog.chainStatus.isHealthy ? "Verified" : "Attention Needed")")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                }
+                Spacer()
+                Button("View Audit Events") {
+                    coordinator.auditLog.loadAndVerify()
+                    showingAuditLog = true
+                }
+                .buttonStyle(SecondaryActionButtonStyle())
             }
         }
     }
@@ -209,7 +444,7 @@ struct SettingsView: View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
                 HStack {
-                    Text("Recovery, Privacy & System Boundaries")
+                    Text("Recovery, Keychain & System Boundaries")
                         .font(StudyLockTypography.sectionTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
                     Spacer()
@@ -221,14 +456,34 @@ struct SettingsView: View {
                     }
                 }
 
-                Text("• Local-First & Private: Environments, session snapshots, and history stay on your Mac under ~/Library/Application Support/StudyLock/. StudyLock collects no telemetry, browsing content, or administrator passwords.")
+                Text("• Local-First & Private: Environments, snapshots, audit logs, and history stay on your Mac under ~/Library/Application Support/StudyLock/. No telemetry, passwords, recovery keys, or browsing content are collected or logged.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
 
-                Text("• Honest Administrator Limits: StudyLock is a normal user-space macOS application. It cannot prevent Force Quit, kill -9, Terminal commands, or account switching while you are logged into an Administrator account. For stronger OS-level limits, study inside a Standard (non-admin) macOS account with System Settings > Screen Time.")
+                Text("• Legacy Keychain & Ad-Hoc Signing: Ad-hoc personal builds may prompt macOS Keychain ACL approval once per app binary update.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+
+                Text("• Honest Administrator Limits: StudyLock cannot stop kill -9, Activity Monitor Force Quit, launchctl bootout, or Keychain Access deletions by a macOS administrator. For stronger OS-level enforcement, run study sessions from a Standard (non-admin) macOS account with System Settings > Screen Time.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
             }
+        }
+    }
+
+    private func toggleWatchdog(_ enabled: Bool, preferences: AppPreferences) {
+        guard let watchdog = coordinator.watchdogService else { return }
+        do {
+            try watchdog.setEnabled(enabled)
+            preferences.watchdogEnabled = enabled
+            preferences.updatedAt = Date()
+            coordinator.saveContext(modelContext)
+            settingsErrorMessage = nil
+            settingsSuccessMessage = enabled
+                ? "Optional Watchdog enabled (dormant until a session is active)."
+                : "Optional Watchdog disabled and LaunchAgent plist removed."
+        } catch {
+            settingsErrorMessage = error.localizedDescription
         }
     }
 
@@ -239,5 +494,107 @@ struct SettingsView: View {
         case .requiresAuthorization, .requiresConfiguration: .warning
         case .unsupported, .requiresEntitlement, .failed: .neutral
         }
+    }
+}
+
+private struct ChangeGuardianPasswordSheet: View {
+    let guardianService: GuardianAuthorizationService
+    let onChanged: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+            Text("Change Guardian Password")
+                .font(StudyLockTypography.sectionTitle)
+            SecureField("Current Password", text: $currentPassword)
+                .textFieldStyle(.roundedBorder)
+            SecureField("New Password (min \(PasswordHasher.minimumPasswordLength) characters)", text: $newPassword)
+                .textFieldStyle(.roundedBorder)
+            SecureField("Confirm New Password", text: $confirmPassword)
+                .textFieldStyle(.roundedBorder)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.dangerCrimson)
+            }
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(SecondaryActionButtonStyle())
+                Spacer()
+                Button("Update Password") {
+                    do {
+                        try guardianService.changePassword(
+                            currentPassword: currentPassword,
+                            newPassword: newPassword,
+                            confirmPassword: confirmPassword
+                        )
+                        onChanged()
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(PrimaryActionButtonStyle())
+            }
+        }
+        .padding(StudyLockSpacing.xl)
+        .frame(width: 440)
+    }
+}
+
+private struct RemoveGuardianSheet: View {
+    let guardianService: GuardianAuthorizationService
+    let isSessionLocked: Bool
+    let onRemoved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPassword = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+            Text("Remove Guardian Credentials")
+                .font(StudyLockTypography.sectionTitle)
+            Text("Enter your current Guardian password to remove password and recovery credentials from Keychain.")
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+
+            SecureField("Current Guardian Password", text: $currentPassword)
+                .textFieldStyle(.roundedBorder)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.dangerCrimson)
+            }
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(SecondaryActionButtonStyle())
+                Spacer()
+                Button("Remove Credentials", role: .destructive) {
+                    do {
+                        try guardianService.removeGuardian(
+                            currentPassword: currentPassword,
+                            isSessionLocked: isSessionLocked
+                        )
+                        onRemoved()
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(DestructiveActionButtonStyle())
+            }
+        }
+        .padding(StudyLockSpacing.xl)
+        .frame(width: 440)
     }
 }

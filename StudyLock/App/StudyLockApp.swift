@@ -41,19 +41,52 @@ struct StudyLockApp: App {
             initError = combinedError
         }
 
+        let keychainStore = LegacyMacOSKeychainStore()
+        let integrityService = SessionIntegrityService(keychain: keychainStore)
+        let auditLog = SecurityAuditLog(integrityService: integrityService)
+        let rateLimiter = AuthorizationRateLimiter(integrityService: integrityService)
+        let guardianService = GuardianAuthorizationService(
+            keychain: keychainStore,
+            rateLimiter: rateLimiter,
+            auditLog: auditLog,
+            integrityService: integrityService
+        )
+
+        var watchdogInitiallyEnabled = false
+        do {
+            let prefs = try container.mainContext.fetch(FetchDescriptor<AppPreferences>())
+            watchdogInitiallyEnabled = prefs.first?.watchdogEnabled ?? false
+        } catch {
+            Self.logger.error("Failed reading AppPreferences for watchdog state: \(error.localizedDescription, privacy: .public)")
+        }
+        let watchdogService = WatchdogService(auditLog: auditLog, initiallyEnabled: watchdogInitiallyEnabled)
+
         let browserViewModel = StudyBrowserViewModel()
-        let restrictionEngine = RestrictionEngine(browserViewModel: browserViewModel)
+        let restrictionEngine = RestrictionEngine(
+            browserViewModel: browserViewModel,
+            recoveryStore: RestrictionRecoveryStore(integrityService: integrityService),
+            auditLog: auditLog
+        )
         let persistenceService = SwiftDataSessionPersistenceService(modelContext: container.mainContext)
         let environmentRepository = SwiftDataStudyEnvironmentRepository(modelContext: container.mainContext)
         let engine = SessionEngine(
             persistenceService: persistenceService,
-            restrictionEngine: restrictionEngine
+            snapshotStore: ActiveSessionSnapshotStore(integrityService: integrityService),
+            restrictionEngine: restrictionEngine,
+            integrityService: integrityService,
+            guardianService: guardianService,
+            auditLog: auditLog,
+            watchdogService: watchdogService
         )
         let appCoordinator = AppCoordinator(
             sessionEngine: engine,
             restrictionEngine: restrictionEngine,
             browserViewModel: browserViewModel,
-            environmentRepository: environmentRepository
+            environmentRepository: environmentRepository,
+            guardianService: guardianService,
+            integrityService: integrityService,
+            auditLog: auditLog,
+            watchdogService: watchdogService
         )
         appCoordinator.performLaunchRecovery()
 

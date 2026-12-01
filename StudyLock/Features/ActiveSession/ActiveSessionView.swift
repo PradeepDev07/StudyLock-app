@@ -81,6 +81,18 @@ struct ActiveSessionView: View {
                 Spacer()
 
                 HStack(spacing: StudyLockSpacing.xs) {
+                    StatusBadge(
+                        title: engine.integrityStatus.displayTitle,
+                        systemImage: integrityBadgeIcon,
+                        tone: integrityBadgeTone
+                    )
+
+                    StatusBadge(
+                        title: coordinator.guardianService.isConfigured ? "Guardian Protected" : "No Guardian Configured",
+                        systemImage: coordinator.guardianService.isConfigured ? "lock.shield.fill" : "shield.slash",
+                        tone: coordinator.guardianService.isConfigured ? .success : .neutral
+                    )
+
                     if let snapshot {
                         StatusBadge(
                             title: "Snapshot: \(snapshot.environmentName)",
@@ -154,6 +166,10 @@ struct ActiveSessionView: View {
                 )
             }
 
+            if coordinator.restrictionEngine.currentState == .uncertain || isIntegrityFailed {
+                uncertainRecoveryCard
+            }
+
             RestrictionStatusCard(
                 summary: coordinator.restrictionEngine.statusSummary,
                 actionTitle: coordinator.canRetryRestrictionCleanup ? "Retry Cleanup" : nil,
@@ -175,12 +191,69 @@ struct ActiveSessionView: View {
             isPresented: $showingCancelConfirm,
             titleVisibility: .visible
         ) {
-            Button("Cancel Session & Restore Environment", role: .destructive) {
-                coordinator.cancelActiveSession()
+            Button(
+                coordinator.guardianService.isConfigured
+                    ? "Authorize & Cancel Session"
+                    : "Cancel Session & Restore Environment",
+                role: .destructive
+            ) {
+                coordinator.requestCancelActiveSession()
             }
             Button("Keep Session Running", role: .cancel) {}
         } message: {
-            Text("Cancelling ends the session early, records your focused time so far, and deactivates all active StudyLock restrictions.")
+            Text(
+                coordinator.guardianService.isConfigured
+                    ? "Guardian password verification is required before cancelling this session early and restoring your environment."
+                    : "Cancelling ends the session early, records your focused time so far, and deactivates all active StudyLock restrictions."
+            )
+        }
+    }
+
+    private var isIntegrityFailed: Bool {
+        if case .failed = engine.integrityStatus { return true }
+        return false
+    }
+
+    private var integrityBadgeIcon: String {
+        switch engine.integrityStatus {
+        case .verified: "checkmark.seal.fill"
+        case .legacyUnsigned, .notApplicable: "seal"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var integrityBadgeTone: BadgeTone {
+        switch engine.integrityStatus {
+        case .verified: .success
+        case .legacyUnsigned, .notApplicable: .neutral
+        case .failed: .danger
+        }
+    }
+
+    private var uncertainRecoveryCard: some View {
+        CardContainer(padding: StudyLockSpacing.md) {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                StatusBadge(title: "Integrity / Restriction Recovery Needed", systemImage: "exclamationmark.triangle.fill", tone: .warning)
+                Text(
+                    isIntegrityFailed
+                        ? "StudyLock detected a session integrity mismatch or missing MAC. Active restrictions cannot be assumed verified."
+                        : "Restriction enforcement status is currently uncertain after recovery."
+                )
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+
+                HStack(spacing: StudyLockSpacing.sm) {
+                    Button("Re-engage Supported Restrictions") {
+                        engine.reengageUncertainRestrictions()
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
+
+                    Button("Authorized Reset & End Session", role: .destructive) {
+                        coordinator.requestResetUncertainSession()
+                    }
+                    .buttonStyle(DestructiveActionButtonStyle())
+                }
+            }
         }
     }
 

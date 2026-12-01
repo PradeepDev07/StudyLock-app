@@ -369,6 +369,12 @@ struct SessionSetupView: View {
                 summaryRow(label: "Duration", value: "\(coordinator.sessionDraft.durationMinutes) minutes")
                 summaryRow(label: "Policy", value: activePolicy.preset.title)
                 summaryRow(
+                    label: "Guardian Gate",
+                    value: coordinator.guardianService.isConfigured
+                        ? "Active (Guardian password required to end early or quit)"
+                        : "Not configured (Configure in Settings for Guardian password accountability)"
+                )
+                summaryRow(
                     label: "Allowed Apps",
                     value: coordinator.sessionDraft.allowedApplications.isEmpty
                         ? "StudyLock only"

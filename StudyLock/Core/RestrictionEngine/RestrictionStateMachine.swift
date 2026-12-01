@@ -7,6 +7,7 @@ enum RestrictionLifecycleState: String, Codable, CaseIterable, Sendable {
     case activating = "ACTIVATING"
     case active = "ACTIVE"
     case deactivating = "DEACTIVATING"
+    case uncertain = "UNCERTAIN"
     case recoveryRequired = "RECOVERY_REQUIRED"
     case failed = "FAILED"
 
@@ -18,6 +19,7 @@ enum RestrictionLifecycleState: String, Codable, CaseIterable, Sendable {
         case .activating: "Activating"
         case .active: "Active"
         case .deactivating: "Deactivating"
+        case .uncertain: "Uncertain (Verify Recovery)"
         case .recoveryRequired: "Recovery Required"
         case .failed: "Failed"
         }
@@ -25,7 +27,7 @@ enum RestrictionLifecycleState: String, Codable, CaseIterable, Sendable {
 
     var isEngaged: Bool {
         switch self {
-        case .activating, .active, .deactivating, .recoveryRequired:
+        case .activating, .active, .deactivating, .uncertain, .recoveryRequired:
             true
         case .inactive, .preparing, .awaitingAuthorization, .failed:
             false
@@ -65,14 +67,15 @@ struct RestrictionStateMachine: Sendable {
     }
 
     static let allowedTransitions: [RestrictionLifecycleState: Set<RestrictionLifecycleState>] = [
-        .inactive: [.preparing, .recoveryRequired],
+        .inactive: [.preparing, .uncertain, .recoveryRequired],
         .preparing: [.awaitingAuthorization, .activating, .inactive, .failed],
         .awaitingAuthorization: [.activating, .inactive, .failed],
-        .activating: [.active, .deactivating, .failed],
-        .active: [.deactivating, .recoveryRequired, .failed],
-        .deactivating: [.inactive, .recoveryRequired, .failed],
-        .recoveryRequired: [.deactivating, .activating, .inactive, .failed],
-        .failed: [.preparing, .deactivating, .inactive, .recoveryRequired]
+        .activating: [.active, .deactivating, .uncertain, .failed],
+        .active: [.deactivating, .uncertain, .recoveryRequired, .failed],
+        .deactivating: [.inactive, .uncertain, .recoveryRequired, .failed],
+        .uncertain: [.deactivating, .activating, .recoveryRequired, .inactive, .failed],
+        .recoveryRequired: [.deactivating, .activating, .uncertain, .inactive, .failed],
+        .failed: [.preparing, .deactivating, .uncertain, .inactive, .recoveryRequired]
     ]
 
     func canTransition(to nextState: RestrictionLifecycleState) -> Bool {

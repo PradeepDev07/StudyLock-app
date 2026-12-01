@@ -76,6 +76,22 @@ struct DashboardMetrics: Equatable, Sendable {
     }
 }
 
+enum SessionIntegrityStatus: Equatable, Sendable {
+    case notApplicable
+    case verified
+    case legacyUnsigned
+    case failed(reason: String)
+
+    var displayTitle: String {
+        switch self {
+        case .notApplicable: "Idle"
+        case .verified: "Integrity Verified"
+        case .legacyUnsigned: "Unsigned (Legacy)"
+        case .failed: "Integrity Verification Failed"
+        }
+    }
+}
+
 /// Core session execution, timestamp countdown, persistence, and crash/restart recovery engine.
 /// Decoupled from SwiftUI views; all state mutations are isolated to `@MainActor`.
 @MainActor
@@ -90,6 +106,8 @@ final class SessionEngine {
     private(set) var remainingSeconds: TimeInterval = 0
     private(set) var progress: Double = 0
     private(set) var nextAutoCompletionRetryAt: Date?
+    private(set) var integrityStatus: SessionIntegrityStatus = .notApplicable
+    private(set) var activeSessionGeneration: Int = 1
     var recoveryNotice: String?
     var lastError: SessionEngineError?
     var onSessionCompleted: (@MainActor (StudySessionRecord) -> Void)?
@@ -101,6 +119,10 @@ final class SessionEngine {
     private let tickInterval: Duration
     private let completionRetryCooldownSeconds: TimeInterval
     private let restrictionEngine: RestrictionEngine?
+    private let integrityService: SessionIntegrityService?
+    private let guardianService: GuardianAuthorizationService?
+    private let auditLog: SecurityAuditLog?
+    private let watchdogService: (any WatchdogControlling)?
 
     private var activeStartContinuousSeconds: TimeInterval?
     private var activeBootSessionID: String?
@@ -121,7 +143,11 @@ final class SessionEngine {
         clockMonitor: SessionClockMonitor = SessionClockMonitor(),
         tickInterval: Duration = .seconds(1),
         completionRetryCooldownSeconds: TimeInterval = 15,
-        restrictionEngine: RestrictionEngine? = nil
+        restrictionEngine: RestrictionEngine? = nil,
+        integrityService: SessionIntegrityService? = nil,
+        guardianService: GuardianAuthorizationService? = nil,
+        auditLog: SecurityAuditLog? = nil,
+        watchdogService: (any WatchdogControlling)? = nil
     ) {
         self.persistenceService = persistenceService
         self.snapshotStore = snapshotStore
@@ -130,6 +156,10 @@ final class SessionEngine {
         self.tickInterval = tickInterval
         self.completionRetryCooldownSeconds = max(0, completionRetryCooldownSeconds)
         self.restrictionEngine = restrictionEngine
+        self.integrityService = integrityService
+        self.guardianService = guardianService
+        self.auditLog = auditLog
+        self.watchdogService = watchdogService
     }
 
     func clearLastError() {
@@ -195,7 +225,7 @@ final class SessionEngine {
         }
 
         switch snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
-        case .validActive, .expired:
+        case .validActive, .expired, .integrityFailed:
             let error = SessionEngineError.conflictingActiveSession
             lastError = error
             throw error
@@ -270,9 +300,42 @@ final class SessionEngine {
         let plannedEndAt = startedAt.addingTimeInterval(record.durationSeconds)
         let startedContinuous = clock.continuousUptimeSeconds
         let bootID = clock.bootSessionID
+        let generation = 1
 
         record.startedAt = startedAt
         record.scheduledEndAt = plannedEndAt
+        record.sessionGeneration = generation
+
+        var signedManifest: SessionIntegrityManifest?
+        var signedTag: String?
+        if let integrityService {
+            do {
+                let signed = try integrityService.buildAndSignManifest(
+                    sessionID: record.sessionID,
+                    generation: generation,
+                    startedAt: startedAt,
+                    plannedEndAt: plannedEndAt,
+                    durationSeconds: record.durationSeconds,
+                    environmentSnapshotID: envSnapshot.snapshotID,
+                    restrictionPolicy: envSnapshot.restrictionPolicy,
+                    sessionState: .activeLocked
+                )
+                signedManifest = signed.manifest
+                signedTag = signed.mac
+                record.integrityTag = signed.mac
+            } catch {
+                if let restrictionEngine {
+                    do {
+                        try restrictionEngine.deactivateRestrictions(reason: .activationRollback)
+                    } catch let rollbackError {
+                        Self.logger.error("Failed rolling back restrictions after integrity signing error: \(rollbackError.localizedDescription, privacy: .public)")
+                    }
+                }
+                let mapped = SessionEngineError.integrityVerificationFailed(error.localizedDescription)
+                lastError = mapped
+                throw mapped
+            }
+        }
 
         do {
             try persistenceService.insert(record)
@@ -300,6 +363,7 @@ final class SessionEngine {
 
         let snapshot = ActiveSessionSnapshot(
             sessionID: record.sessionID,
+            sessionGeneration: generation,
             name: record.name,
             goal: record.goal,
             durationSeconds: record.durationSeconds,
@@ -310,7 +374,9 @@ final class SessionEngine {
             lastPersistedAt: startedAt,
             startedContinuousSeconds: startedContinuous,
             bootSessionID: bootID,
-            environmentSnapshot: envSnapshot
+            environmentSnapshot: envSnapshot,
+            integrityManifest: signedManifest,
+            integrityTag: signedTag
         )
 
         do {
@@ -349,12 +415,30 @@ final class SessionEngine {
 
         activeSession = record
         activeEnvironmentSnapshot = envSnapshot
+        activeSessionGeneration = generation
+        integrityStatus = integrityService != nil ? .verified : .legacyUnsigned
         lastCompletedSession = nil
         activeStartContinuousSeconds = startedContinuous
         activeBootSessionID = bootID
         recoveryNotice = nil
         nextAutoCompletionRetryAt = nil
         hasHandledTermination = false
+
+        watchdogService?.armForActiveSession()
+        auditLog?.record(
+            eventType: .sessionActivated,
+            outcome: .success,
+            sessionID: record.sessionID,
+            safeContext: "Started session '\(record.name)' (\(Int(record.durationSeconds))s, policy: \(envSnapshot.restrictionPolicy.preset.rawValue))."
+        )
+        if integrityService != nil {
+            auditLog?.record(
+                eventType: .integrityVerificationSuccess,
+                outcome: .success,
+                sessionID: record.sessionID,
+                safeContext: "Signed session integrity manifest v\(SessionIntegrityManifest.currentSchemaVersion)."
+            )
+        }
 
         updateTimingMetrics(for: record)
         startClock()
@@ -400,8 +484,8 @@ final class SessionEngine {
     }
 
     @discardableResult
-    func cancelActiveSession() throws -> StudySessionRecord? {
-        guard activeSession != nil else {
+    func cancelActiveSession(guardianOutcome: GuardianAuthorizationOutcome? = nil) throws -> StudySessionRecord? {
+        guard let session = activeSession else {
             return nil
         }
         if let policy = activeEnvironmentSnapshot?.restrictionPolicy, !policy.allowEarlyCancellation {
@@ -411,7 +495,55 @@ final class SessionEngine {
             lastError = err
             throw err
         }
+        if let guardianService, guardianService.isConfigured {
+            guard let guardianOutcome, guardianOutcome.authorized else {
+                auditLog?.record(
+                    eventType: .authorizationAttempt,
+                    outcome: .blocked,
+                    sessionID: session.sessionID,
+                    safeContext: "Early cancellation blocked without verified Guardian authorization."
+                )
+                let err = SessionEngineError.guardianAuthorizationRequired
+                lastError = err
+                throw err
+            }
+        }
         return try completeActiveSession(reason: .cancelledByUser)
+    }
+
+    func reengageUncertainRestrictions() {
+        guard let session = activeSession else { return }
+        let snapshot = activeEnvironmentSnapshot ?? resolveEnvironmentSnapshot(from: session, fallbackSnapshot: nil)
+        restrictionEngine?.reconcileOnLaunch(
+            hasActiveSession: true,
+            activeSessionID: session.sessionID,
+            recoveredSnapshot: snapshot,
+            integrityVerified: true
+        )
+        if restrictionEngine?.currentState == .active {
+            integrityStatus = integrityService != nil ? .verified : .legacyUnsigned
+            persistCurrentSnapshotState(for: session)
+            recoveryNotice = nil
+            auditLog?.record(
+                eventType: .sessionRecovered,
+                outcome: .success,
+                sessionID: session.sessionID,
+                safeContext: "Re-engaged restrictions from uncertain recovery state."
+            )
+        }
+    }
+
+    func resetUncertainSession(guardianOutcome: GuardianAuthorizationOutcome? = nil) throws {
+        guard let session = activeSession else {
+            try retryPendingRestrictionCleanup()
+            return
+        }
+        if let guardianService, guardianService.isConfigured {
+            guard let guardianOutcome, guardianOutcome.authorized else {
+                throw SessionEngineError.guardianAuthorizationRequired
+            }
+        }
+        _ = try completeActiveSession(reason: .guardianUnlocked)
     }
 
     func retryPendingRestrictionCleanup() throws {
@@ -548,6 +680,7 @@ final class SessionEngine {
             stateMachine = SessionStateMachine(initialState: .unlocked)
         }
 
+        watchdogService?.disarm(reason: "Session ended (\(reason.rawValue))")
         lastError = restrictionDeactivationError
         if !postCompletionErrors.isEmpty {
             recoveryNotice = "Session completed, but \(postCompletionErrors.joined(separator: " "))"
@@ -556,10 +689,17 @@ final class SessionEngine {
         lastCompletedSession = session
         activeSession = nil
         activeEnvironmentSnapshot = nil
+        integrityStatus = .notApplicable
         activeStartContinuousSeconds = nil
         activeBootSessionID = nil
         remainingSeconds = 0
         progress = reason == .completedNormally || reason == .recoveredExpired ? 1.0 : session.actualFocusedSeconds(asOf: completionTime) / max(1, session.durationSeconds)
+        auditLog?.record(
+            eventType: (reason == .completedNormally || reason == .recoveredExpired) ? .sessionCompleted : .sessionInterrupted,
+            outcome: .success,
+            sessionID: session.sessionID,
+            safeContext: "Session ended with reason: \(reason.rawValue)."
+        )
         onSessionCompleted?(session)
         return session
     }
@@ -578,6 +718,9 @@ final class SessionEngine {
         lastError = nil
         nextAutoCompletionRetryAt = nil
         hasHandledTermination = false
+        integrityStatus = .notApplicable
+
+        let trippedLoopBreaker = watchdogService?.recordLaunchAndCheckLoopBreaker() ?? false
 
         let persistedActive: [StudySessionRecord]
         do {
@@ -592,6 +735,48 @@ final class SessionEngine {
         let snapshotResult = snapshotStore.loadAndValidate(at: clock.now, clock: clock)
 
         switch snapshotResult {
+        case let .integrityFailed(tamperedSnapshot, reason):
+            integrityStatus = .failed(reason: reason)
+            auditLog?.record(
+                eventType: .integrityVerificationFailure,
+                outcome: .failure,
+                sessionID: tamperedSnapshot.sessionID,
+                safeContext: "Snapshot integrity check failed: \(reason)"
+            )
+            do {
+                if let fallbackRecord = persistedActive.first(where: { $0.sessionID == tamperedSnapshot.sessionID })
+                    ?? selectNewestValidRecord(from: persistedActive) {
+                    try reconcileDuplicateActiveRecords(keeping: fallbackRecord.sessionID, among: persistedActive)
+                    return restoreOrExpireRecord(
+                        fallbackRecord,
+                        continuousSeconds: nil,
+                        bootSessionID: nil,
+                        extraNotice: "Session integrity verification failed (\(reason)). Restriction status is uncertain until verified.",
+                        integrityVerified: false
+                    )
+                }
+                try reconcileDuplicateActiveRecords(keeping: nil, among: persistedActive)
+            } catch {
+                let mapped = SessionEngineError.recoveryFailed(error.localizedDescription)
+                lastError = mapped
+                return .failed(mapped)
+            }
+
+            do {
+                try snapshotStore.clear()
+            } catch {
+                Self.logger.error("Failed removing tampered orphan snapshot: \(error.localizedDescription, privacy: .public)")
+            }
+            activeSession = nil
+            activeEnvironmentSnapshot = nil
+            stateMachine = SessionStateMachine(initialState: .idle)
+            remainingSeconds = 0
+            progress = 0
+            watchdogService?.disarm(reason: "Integrity-failed orphan snapshot cleared")
+            restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil, integrityVerified: false)
+            recoveryNotice = "Detected modified or corrupted recovery snapshot (\(reason)). No active session was found in database."
+            return .recoveredFromInvalidSnapshot(reason: reason)
+
         case let .invalid(reason):
             var clearFailureNote: String?
             do {
@@ -607,7 +792,8 @@ final class SessionEngine {
                         fallbackRecord,
                         continuousSeconds: nil,
                         bootSessionID: nil,
-                        extraNotice: "Repaired invalid snapshot (\(reason)).\(clearFailureNote ?? "")"
+                        extraNotice: "Repaired invalid snapshot (\(reason)).\(clearFailureNote ?? "")",
+                        integrityVerified: integrityService == nil
                     )
                 }
                 try reconcileDuplicateActiveRecords(keeping: nil, among: persistedActive)
@@ -622,12 +808,17 @@ final class SessionEngine {
             stateMachine = SessionStateMachine(initialState: .idle)
             remainingSeconds = 0
             progress = 0
+            watchdogService?.disarm(reason: "Recovered from invalid snapshot without active session")
             restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
             recoveryNotice = "Recovered safely from corrupted session snapshot (\(reason)).\(clearFailureNote ?? "")"
             return .recoveredFromInvalidSnapshot(reason: reason)
 
         case let .validActive(snapshot):
-            return recoverFromSnapshot(snapshot, isExpired: false, persistedActive: persistedActive)
+            let outcome = recoverFromSnapshot(snapshot, isExpired: false, persistedActive: persistedActive)
+            if trippedLoopBreaker {
+                recoveryNotice = [recoveryNotice, "Watchdog rapid-relaunch safety tripped and disarmed Watchdog."].compactMap { $0 }.joined(separator: " ")
+            }
+            return outcome
 
         case let .expired(snapshot):
             return recoverFromSnapshot(snapshot, isExpired: true, persistedActive: persistedActive)
@@ -644,11 +835,18 @@ final class SessionEngine {
                     if stateMachine.currentState.isLocked {
                         stateMachine = SessionStateMachine(initialState: .idle)
                     }
+                    watchdogService?.disarm(reason: "No active session on launch")
                     restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
                     return .none
                 }
                 try reconcileDuplicateActiveRecords(keeping: record.sessionID, among: persistedActive)
-                return restoreOrExpireRecord(record, continuousSeconds: nil, bootSessionID: nil, extraNotice: nil)
+                return restoreOrExpireRecord(
+                    record,
+                    continuousSeconds: nil,
+                    bootSessionID: nil,
+                    extraNotice: nil,
+                    integrityVerified: integrityService == nil
+                )
             } catch {
                 let mapped = SessionEngineError.recoveryFailed(error.localizedDescription)
                 lastError = mapped
@@ -680,6 +878,9 @@ final class SessionEngine {
         guard !hasHandledTermination else { return }
         hasHandledTermination = true
         clockMonitor.stop()
+        // Normal NSApplication termination (logout/restart/authorized quit) disarms Watchdog so OS shutdown isn't blocked;
+        // unexpected crashes or kill -9 skip willTerminate and leave Watchdog armed.
+        watchdogService?.disarm(reason: "Normal application termination")
         guard let session = activeSession, stateMachine.currentState == .activeLocked else { return }
         persistCurrentSnapshotState(for: session)
     }
@@ -739,6 +940,41 @@ final class SessionEngine {
 
                 let resolvedEnvSnapshot = resolveEnvironmentSnapshot(from: existing, fallbackSnapshot: snapshot.environmentSnapshot)
                 try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
+
+                var integrityVerified = true
+                var integrityNotice: String?
+                if let integrityService {
+                    let check = integrityService.verifySessionConsistency(
+                        record: existing,
+                        snapshot: snapshot,
+                        environmentSnapshot: resolvedEnvSnapshot
+                    )
+                    if check.isVerified {
+                        integrityStatus = .verified
+                        auditLog?.record(
+                            eventType: .integrityVerificationSuccess,
+                            outcome: .success,
+                            sessionID: existing.sessionID,
+                            safeContext: "Verified recovered session snapshot and SwiftData record."
+                        )
+                    } else if case .missingIntegrityData = check, snapshot.schemaVersion < 3 {
+                        integrityStatus = .legacyUnsigned
+                    } else {
+                        integrityVerified = false
+                        let reason = check.failureReason ?? "Session consistency check failed."
+                        integrityStatus = .failed(reason: reason)
+                        integrityNotice = "Session integrity warning: \(reason)"
+                        auditLog?.record(
+                            eventType: .integrityVerificationFailure,
+                            outcome: .failure,
+                            sessionID: existing.sessionID,
+                            safeContext: reason
+                        )
+                    }
+                } else {
+                    integrityStatus = .legacyUnsigned
+                }
+
                 if isExpired {
                     return expireRecoveredRecord(existing)
                 }
@@ -747,7 +983,8 @@ final class SessionEngine {
                     environmentSnapshot: resolvedEnvSnapshot,
                     continuousSeconds: snapshot.startedContinuousSeconds,
                     bootSessionID: snapshot.bootSessionID,
-                    notice: nil
+                    notice: integrityNotice,
+                    integrityVerified: integrityVerified
                 )
             } else {
                 // Crash recovery: reconstruct missing SwiftData record from validated snapshot.
@@ -805,7 +1042,8 @@ final class SessionEngine {
         _ record: StudySessionRecord,
         continuousSeconds: TimeInterval?,
         bootSessionID: String?,
-        extraNotice: String?
+        extraNotice: String?,
+        integrityVerified: Bool = true
     ) -> SessionRecoveryOutcome {
         guard let startedAt = record.startedAt, record.durationSeconds > 0 else {
             let previousState = record.state
@@ -879,7 +1117,8 @@ final class SessionEngine {
             environmentSnapshot: resolvedEnvSnapshot,
             continuousSeconds: snapshot.startedContinuousSeconds,
             bootSessionID: snapshot.bootSessionID,
-            notice: combinedNotice.isEmpty ? nil : combinedNotice
+            notice: combinedNotice.isEmpty ? nil : combinedNotice,
+            integrityVerified: integrityVerified
         )
     }
 
@@ -888,11 +1127,18 @@ final class SessionEngine {
         environmentSnapshot: EnvironmentSnapshot?,
         continuousSeconds: TimeInterval?,
         bootSessionID: String?,
-        notice: String?
+        notice: String?,
+        integrityVerified: Bool = true
     ) -> SessionRecoveryOutcome {
         record.state = .activeLocked
         activeSession = record
         activeEnvironmentSnapshot = environmentSnapshot
+        activeSessionGeneration = record.sessionGeneration ?? 1
+        if integrityService == nil {
+            integrityStatus = .legacyUnsigned
+        } else if !integrityVerified, case .notApplicable = integrityStatus {
+            integrityStatus = .failed(reason: "Integrity verification failed during recovery.")
+        }
         lastCompletedSession = nil
         activeStartContinuousSeconds = continuousSeconds
         activeBootSessionID = bootSessionID
@@ -903,10 +1149,18 @@ final class SessionEngine {
         if eval.isExpired {
             return expireRecoveredRecord(record)
         }
+        watchdogService?.armForActiveSession()
+        auditLog?.record(
+            eventType: .sessionRecovered,
+            outcome: integrityVerified ? .success : .warning,
+            sessionID: record.sessionID,
+            safeContext: integrityVerified ? "Recovered active session cleanly." : "Recovered active session with unverified integrity."
+        )
         restrictionEngine?.reconcileOnLaunch(
             hasActiveSession: true,
             activeSessionID: record.sessionID,
-            recoveredSnapshot: environmentSnapshot
+            recoveredSnapshot: environmentSnapshot,
+            integrityVerified: integrityVerified
         )
         startClock()
         return .restoredActive(sessionID: record.sessionID)
@@ -989,8 +1243,32 @@ final class SessionEngine {
     private func persistCurrentSnapshotState(for session: StudySessionRecord) {
         guard let startedAt = session.startedAt else { return }
         let plannedEnd = session.scheduledEndAt ?? startedAt.addingTimeInterval(session.durationSeconds)
+
+        var manifest: SessionIntegrityManifest?
+        var mac: String?
+        if let integrityService {
+            let policy = activeEnvironmentSnapshot?.restrictionPolicy ?? RestrictionPolicy.fromStrictness(session.strictness)
+            do {
+                let signed = try integrityService.buildAndSignManifest(
+                    sessionID: session.sessionID,
+                    generation: activeSessionGeneration,
+                    startedAt: startedAt,
+                    plannedEndAt: plannedEnd,
+                    durationSeconds: session.durationSeconds,
+                    environmentSnapshotID: activeEnvironmentSnapshot?.snapshotID,
+                    restrictionPolicy: policy,
+                    sessionState: session.state
+                )
+                manifest = signed.manifest
+                mac = signed.mac
+            } catch {
+                Self.logger.error("Failed signing snapshot during lifecycle event: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
         let snapshot = ActiveSessionSnapshot(
             sessionID: session.sessionID,
+            sessionGeneration: activeSessionGeneration,
             name: session.name,
             goal: session.goal,
             durationSeconds: session.durationSeconds,
@@ -1001,7 +1279,9 @@ final class SessionEngine {
             lastPersistedAt: clock.now,
             startedContinuousSeconds: activeStartContinuousSeconds,
             bootSessionID: activeBootSessionID,
-            environmentSnapshot: activeEnvironmentSnapshot
+            environmentSnapshot: activeEnvironmentSnapshot,
+            integrityManifest: manifest,
+            integrityTag: mac
         )
         do {
             try snapshotStore.save(snapshot)

@@ -21,6 +21,8 @@ struct RestrictionStatusCard: View {
             ("Supported Restrictions Active", "checkmark.shield.fill", .success)
         case .unsupported:
             ("Unsupported on macOS", "exclamationmark.triangle", .warning)
+        case .uncertain:
+            ("Status Uncertain", "questionmark.diamond.fill", .warning)
         case .recoveryRequired:
             ("Recovery Required", "exclamationmark.arrow.circlepath", .danger)
         case .failed:

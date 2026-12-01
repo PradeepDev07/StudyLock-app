@@ -1,6 +1,15 @@
+import AppKit
 import Foundation
 import Observation
 import SwiftData
+
+@MainActor
+struct GuardianPromptRequest: Identifiable {
+    let id = UUID()
+    let action: ProtectedGuardianAction
+    let sessionID: UUID?
+    let onAuthorized: @MainActor (GuardianAuthorizationOutcome) -> Void
+}
 
 enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
     case dashboard
@@ -50,6 +59,10 @@ final class AppCoordinator {
     let browserViewModel: StudyBrowserViewModel
     let environmentRepository: (any StudyEnvironmentProviding)?
     let applicationCatalog: ApplicationCatalogService
+    let guardianService: GuardianAuthorizationService
+    let integrityService: SessionIntegrityService
+    let auditLog: SecurityAuditLog
+    let watchdogService: (any WatchdogControlling)?
 
     var environments: [StudyEnvironmentConfiguration] = []
     var selectedEnvironmentID: UUID?
@@ -57,6 +70,7 @@ final class AppCoordinator {
     var lastErrorMessage: String?
     var showingQuitBlockedNotice = false
     var allowControlledQuit = false
+    var pendingGuardianPrompt: GuardianPromptRequest?
 
     private var presentedCompletedSessionID: UUID?
 
@@ -65,16 +79,30 @@ final class AppCoordinator {
         restrictionEngine: RestrictionEngine? = nil,
         browserViewModel: StudyBrowserViewModel? = nil,
         environmentRepository: (any StudyEnvironmentProviding)? = nil,
-        applicationCatalog: ApplicationCatalogService = ApplicationCatalogService()
+        applicationCatalog: ApplicationCatalogService = ApplicationCatalogService(),
+        guardianService: GuardianAuthorizationService? = nil,
+        integrityService: SessionIntegrityService? = nil,
+        auditLog: SecurityAuditLog? = nil,
+        watchdogService: (any WatchdogControlling)? = nil
     ) {
         let resolvedBrowser = browserViewModel ?? StudyBrowserViewModel()
         let resolvedRestrictions = restrictionEngine ?? RestrictionEngine(browserViewModel: resolvedBrowser)
+        let resolvedIntegrity = integrityService ?? SessionIntegrityService()
+        let resolvedAudit = auditLog ?? SecurityAuditLog(integrityService: resolvedIntegrity)
+        let resolvedGuardian = guardianService ?? GuardianAuthorizationService(
+            auditLog: resolvedAudit,
+            integrityService: resolvedIntegrity
+        )
 
         self.sessionEngine = sessionEngine
         self.restrictionEngine = resolvedRestrictions
         self.browserViewModel = resolvedBrowser
         self.environmentRepository = environmentRepository
         self.applicationCatalog = applicationCatalog
+        self.guardianService = resolvedGuardian
+        self.integrityService = resolvedIntegrity
+        self.auditLog = resolvedAudit
+        self.watchdogService = watchdogService
 
         sessionEngine.onSessionCompleted = { [weak self] completedSession in
             self?.handleSessionCompleted(completedSession)
@@ -276,12 +304,65 @@ final class AppCoordinator {
         }
     }
 
-    func cancelActiveSession() {
+    func cancelActiveSession(guardianOutcome: GuardianAuthorizationOutcome? = nil) {
         do {
-            _ = try sessionEngine.cancelActiveSession()
+            _ = try sessionEngine.cancelActiveSession(guardianOutcome: guardianOutcome)
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    func requestProtectedAction(
+        _ action: ProtectedGuardianAction,
+        requireEvenIfUnlocked: Bool = false,
+        onAuthorized: @escaping @MainActor (GuardianAuthorizationOutcome) -> Void
+    ) {
+        let shouldGate = guardianService.isConfigured && (isSessionLocked || requireEvenIfUnlocked)
+        if shouldGate {
+            pendingGuardianPrompt = GuardianPromptRequest(
+                action: action,
+                sessionID: sessionEngine.activeSession?.sessionID,
+                onAuthorized: onAuthorized
+            )
+        } else {
+            onAuthorized(GuardianAuthorizationOutcome(authorized: true, action: action, authorizedAt: Date()))
+        }
+    }
+
+    func requestCancelActiveSession() {
+        requestProtectedAction(.endSessionEarly) { [weak self] outcome in
+            self?.cancelActiveSession(guardianOutcome: outcome)
+        }
+    }
+
+    func requestCancelAndQuit() {
+        requestProtectedAction(.endSessionEarly) { [weak self] outcome in
+            guard let self else { return }
+            self.cancelActiveSession(guardianOutcome: outcome)
+            if !self.isSessionLocked {
+                self.allowControlledQuit = true
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
+    func requestRevokeAppGuardPermission() {
+        requestProtectedAction(.disableRestriction) { [weak self] _ in
+            self?.restrictionEngine.authorizationManager.revokeAppGuardAuthorization()
+            self?.restrictionEngine.refreshCapabilities()
+        }
+    }
+
+    func requestResetUncertainSession() {
+        requestProtectedAction(.resetUncertainRecovery) { [weak self] outcome in
+            guard let self else { return }
+            do {
+                try self.sessionEngine.resetUncertainSession(guardianOutcome: outcome)
+                self.lastErrorMessage = nil
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+            }
         }
     }
 

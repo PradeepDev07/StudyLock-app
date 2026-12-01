@@ -77,14 +77,14 @@ struct RootContainerView: View {
         .alert("Quit Blocked During Active Session", isPresented: $coordinator.showingQuitBlockedNotice) {
             Button("Keep Session Running", role: .cancel) {}
             Button("Cancel Session & Quit", role: .destructive) {
-                coordinator.cancelActiveSession()
-                if !coordinator.isSessionLocked {
-                    coordinator.allowControlledQuit = true
-                    NSApplication.shared.terminate(nil)
-                }
+                coordinator.requestCancelAndQuit()
             }
         } message: {
-            Text("StudyLock prevents accidental quit while a study session is active. You can keep studying or explicitly cancel the session and restore your environment before quitting.")
+            Text(
+                coordinator.guardianService.isConfigured
+                    ? "StudyLock intercepts quit while a session is active. Guardian authorization is required to cancel the session and quit."
+                    : "StudyLock prevents accidental quit while a study session is active. You can keep studying or explicitly cancel the session and restore your environment before quitting."
+            )
         }
         .alert(
             "Session Recovery Notice",
@@ -133,6 +133,14 @@ struct RootContainerView: View {
         } message: {
             Text(coordinator.restrictionEngine.authorizationManager.explanationText)
         }
+        .sheet(item: $coordinator.pendingGuardianPrompt) { request in
+            GuardianAuthPromptSheet(
+                request: request,
+                guardianService: coordinator.guardianService
+            ) {
+                coordinator.pendingGuardianPrompt = nil
+            }
+        }
     }
 
     private var mainWorkspace: some View {
@@ -171,7 +179,7 @@ struct RootContainerView: View {
         let restrictionTone: BadgeTone = switch restrictionSummary.tone {
         case .active: .success
         case .partial, .browserOnly: .accent
-        case .authorizationRequired, .unsupported, .configuredOnly: .warning
+        case .authorizationRequired, .unsupported, .configuredOnly, .uncertain: .warning
         case .failed, .recoveryRequired: .danger
         case .unrestricted: .neutral
         }

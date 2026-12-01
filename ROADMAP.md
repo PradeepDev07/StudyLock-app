@@ -45,10 +45,17 @@
 - [x] Add restriction state machine, capability, authorization, provider, and session-integration unit tests
 - [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 
-## Phase 5 — Future Hardening & Optional Guardian Exit Protection
-- [ ] Guardian password + 24-character Recovery Key (`CommonCrypto` PBKDF2-HMAC-SHA256 + Legacy Keychain + exponential backoff)
-- [ ] Optional `LaunchAgent` watchdog (`PathState` `KeepAlive`) during locked sessions
-- [ ] Sleep/wake soak testing & hardware verification on MacBook Air M1 (`macOS 26.6.2`)
+## Phase 5 — Accountability, Anti-Bypass, Recovery & Reliability Hardening (Implemented; Pending CI & Manual Mac Verification)
+- [x] Implement `PasswordHasher` (PBKDF2-HMAC-SHA256, 310,000 iterations, 32-byte salt, constant-time compare, buffer zeroization) & `RecoveryKeyGenerator` (24-char 120-bit key)
+- [x] Implement `LegacyMacOSKeychainStore` behind testable `KeychainCredentialStoring`
+- [x] Implement `GuardianAuthorizationService` (setup, confirmation, verification, password change, recovery-key reset/regeneration, removal)
+- [x] Implement `AuthorizationRateLimiter` (HMAC-signed, `mach_continuous_time` + wall-clock persisted progressive cooldowns)
+- [x] Implement `SessionIntegrityService` (HMAC-SHA256 manifest across `ActiveSessionSnapshot` v3, `StudySessionRecord`, and `PersistedRestrictionState` v2)
+- [x] Harden `RestrictionEngine` & `SessionEngine` with `.uncertain` restriction state and provider health reconciliation
+- [x] Implement `SecurityAuditLog` (HMAC-chained tamper-evident event trail with zero secret/URL leakage)
+- [x] Evaluate and implement opt-in `WatchdogService` (`~/Library/LaunchAgents/com.studylock.watchdog.plist` with `PathState` `KeepAlive`, `ThrottleInterval = 15`, `WatchdogLoopGuard`, and clean removal)
+- [x] Implement Guardian Setup/Auth/Audit/Watchdog UI and add comprehensive `Tests/SecurityTests/`
+- [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 
 ## Phase 6 — Release Packaging & Signing
 - [ ] Add GitHub Release packaging workflow (`v*` tags -> `StudyLock-arm64.zip` + SHA-256)

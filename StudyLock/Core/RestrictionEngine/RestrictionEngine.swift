@@ -10,6 +10,7 @@ enum RestrictionStatusTone: String, Equatable, Sendable {
     case partial
     case active
     case unsupported
+    case uncertain
     case recoveryRequired
     case failed
 }
@@ -81,6 +82,7 @@ final class RestrictionEngine {
     private let additionalProviders: [any RestrictionProvider]
     private let recoveryStore: any RestrictionRecoveryStoring
     private let probe: RuntimeEnvironmentProbe
+    private let auditLog: SecurityAuditLog?
     private var isOperationInProgress = false
 
     init(
@@ -89,7 +91,8 @@ final class RestrictionEngine {
         appRestrictionProvider: MacOSAppRestrictionProvider? = MacOSAppRestrictionProvider(),
         additionalProviders: [any RestrictionProvider] = [],
         recoveryStore: any RestrictionRecoveryStoring = RestrictionRecoveryStore(),
-        probe: RuntimeEnvironmentProbe = .current()
+        probe: RuntimeEnvironmentProbe = .current(),
+        auditLog: SecurityAuditLog? = nil
     ) {
         self.authorizationManager = authorizationManager
         self.browserProvider = BrowserRestrictionProvider(browserViewModel: browserViewModel)
@@ -97,6 +100,7 @@ final class RestrictionEngine {
         self.additionalProviders = additionalProviders
         self.recoveryStore = recoveryStore
         self.probe = probe
+        self.auditLog = auditLog
 
         appRestrictionProvider?.onBlockedAppEvent = { [weak self] event in
             self?.recordBlockedAppEvent(event)
@@ -150,7 +154,7 @@ final class RestrictionEngine {
             lastError = err
             return .failed(err)
         }
-        guard stateMachine.currentState == .inactive || stateMachine.currentState == .failed else {
+        guard stateMachine.currentState == .inactive || stateMachine.currentState == .failed || stateMachine.currentState == .uncertain else {
             let err = RestrictionEngineError.activationFailed("Restrictions are currently \(stateMachine.currentState.displayTitle).")
             lastError = err
             return .failed(err)
@@ -226,9 +230,10 @@ final class RestrictionEngine {
             for provider in candidateProviders {
                 let result = try provider.activate(using: snapshot)
                 activatedProviders.append(provider)
-                if result.isActive {
-                    activatedIDs.append(result.providerID)
+                guard result.isActive, case .active = provider.healthStatus() else {
+                    throw RestrictionEngineError.activationFailed("Provider '\(provider.providerID)' did not verify active status.")
                 }
+                activatedIDs.append(result.providerID)
             }
 
             try persistState(sessionID: sessionID, snapshot: snapshot, activeProviderIDs: activatedIDs)
@@ -238,6 +243,12 @@ final class RestrictionEngine {
             return .activated(buildStatusSummary(for: policy))
         } catch {
             Self.logger.error("Restriction activation failed; rolling back \(activatedProviders.count) provider(s): \(error.localizedDescription, privacy: .public)")
+            auditLog?.record(
+                eventType: .restrictionActivationFailure,
+                outcome: .failure,
+                sessionID: sessionID,
+                safeContext: error.localizedDescription
+            )
             for provider in activatedProviders.reversed() {
                 do {
                     try provider.deactivate()
@@ -313,6 +324,11 @@ final class RestrictionEngine {
         if failures.isEmpty {
             transitionSafely(to: .inactive, reason: "Restrictions restored (\(reason.rawValue))")
             lastError = nil
+            auditLog?.record(
+                eventType: .restrictionDeactivated,
+                outcome: .success,
+                safeContext: "Restrictions deactivated (\(reason.rawValue))."
+            )
             return
         }
 
@@ -320,6 +336,11 @@ final class RestrictionEngine {
         transitionSafely(to: .recoveryRequired, reason: detail)
         let mapped = RestrictionEngineError.deactivationFailed(detail)
         lastError = mapped
+        auditLog?.record(
+            eventType: .restrictionDeactivated,
+            outcome: .failure,
+            safeContext: detail
+        )
         throw mapped
     }
 
@@ -376,7 +397,8 @@ final class RestrictionEngine {
     func reconcileOnLaunch(
         hasActiveSession: Bool,
         activeSessionID: UUID?,
-        recoveredSnapshot: EnvironmentSnapshot?
+        recoveredSnapshot: EnvironmentSnapshot?,
+        integrityVerified: Bool = true
     ) {
         let loaded = recoveryStore.load()
 
@@ -385,6 +407,18 @@ final class RestrictionEngine {
             case .none:
                 stateMachine = RestrictionStateMachine(initialState: .inactive)
                 activeSnapshot = nil
+            case .tampered(let reason):
+                auditLog?.record(
+                    eventType: .integrityVerificationFailure,
+                    outcome: .failure,
+                    safeContext: "Stale restriction state failed integrity check: \(reason)"
+                )
+                do {
+                    try deactivateRestrictions(reason: .recoveryCleanup)
+                    recoveryNotice = "Detected modified stale restriction state (\(reason)) and reset restrictions."
+                } catch {
+                    recoveryNotice = "Stale restriction cleanup failed: \(error.localizedDescription)"
+                }
             case .loaded, .corrupted:
                 Self.logger.info("Found stale restriction state for non-active session on launch; cleaning up.")
                 do {
@@ -394,6 +428,24 @@ final class RestrictionEngine {
                     recoveryNotice = "Stale restriction cleanup failed: \(error.localizedDescription)"
                 }
             }
+            refreshCapabilities()
+            return
+        }
+
+        if case let .tampered(reason) = loaded {
+            auditLog?.record(
+                eventType: .integrityVerificationFailure,
+                outcome: .failure,
+                sessionID: activeSessionID,
+                safeContext: "Restriction recovery file failed HMAC check: \(reason)"
+            )
+            markUncertain(reason: "Persisted restriction state failed integrity verification (\(reason)).")
+            refreshCapabilities()
+            return
+        }
+
+        guard integrityVerified else {
+            markUncertain(reason: "Active session integrity verification failed; restriction enforcement status is uncertain.")
             refreshCapabilities()
             return
         }
@@ -416,13 +468,39 @@ final class RestrictionEngine {
         let outcome = activateRestrictions(for: recoveredSnapshot, sessionID: activeSessionID)
         switch outcome {
         case .activated:
-            break
+            reconcileProviderHealth()
         case let .awaitingAuthorization(reason):
+            markUncertain(reason: "App Guard could not re-engage automatically: \(reason)")
             recoveryNotice = "Session resumed, but App Guard could not re-engage automatically: \(reason)"
         case let .failed(error):
+            markUncertain(reason: "Restriction recovery failed: \(error.localizedDescription)")
             recoveryNotice = "Session resumed, but restriction recovery failed: \(error.localizedDescription)"
         }
         refreshCapabilities()
+    }
+
+    func markUncertain(reason: String) {
+        transitionSafely(to: .uncertain, reason: reason)
+        lastError = .recoveryRequired(reason)
+        recoveryNotice = reason
+        refreshCapabilities()
+    }
+
+    func reconcileProviderHealth() {
+        guard stateMachine.currentState == .active, let snapshot = activeSnapshot else { return }
+        let applicable = allProviders().filter { $0.isApplicable(for: snapshot.restrictionPolicy) }
+        for provider in applicable {
+            switch provider.healthStatus() {
+            case .active:
+                continue
+            case .inactive:
+                markUncertain(reason: "Restriction provider '\(provider.providerID)' is unexpectedly inactive.")
+                return
+            case let .degraded(detail):
+                markUncertain(reason: "Restriction provider '\(provider.providerID)' is degraded: \(detail)")
+                return
+            }
+        }
     }
 
     func handleAppDidBecomeActive() {
@@ -478,6 +556,16 @@ final class RestrictionEngine {
             "System-wide Screen Time app shielding (FamilyControls/ManagedSettings unavailable on native macOS)",
             "System-wide network filtering in external browsers (requires Apple System Extension entitlement)"
         ]
+
+        if stateMachine.currentState == .uncertain {
+            return RestrictionStatusSummary(
+                tone: .uncertain,
+                headline: "Restriction Status Uncertain",
+                detail: lastError?.localizedDescription ?? "StudyLock cannot verify that all expected restrictions are active. Re-engage restrictions or reset safely.",
+                activeMechanisms: [],
+                unavailableMechanisms: unavailable
+            )
+        }
 
         if stateMachine.currentState == .recoveryRequired {
             return RestrictionStatusSummary(

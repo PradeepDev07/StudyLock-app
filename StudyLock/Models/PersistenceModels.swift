@@ -164,6 +164,8 @@ final class StudySessionRecord {
     var allowedApplicationsData: Data
     var allowedWebsitesData: Data
     var environmentSnapshotData: Data?
+    var sessionGeneration: Int?
+    var integrityTag: String?
     var createdAt: Date
 
     init(
@@ -183,6 +185,8 @@ final class StudySessionRecord {
         allowedApplications: [AllowedApplicationEntry] = [],
         allowedWebsites: [AllowedWebsiteEntry] = [],
         environmentSnapshotData: Data? = nil,
+        sessionGeneration: Int? = 1,
+        integrityTag: String? = nil,
         createdAt: Date = Date()
     ) {
         self.sessionID = sessionID
@@ -201,6 +205,8 @@ final class StudySessionRecord {
         self.allowedApplicationsData = CodableDataHelper.encode(allowedApplications)
         self.allowedWebsitesData = CodableDataHelper.encode(allowedWebsites)
         self.environmentSnapshotData = environmentSnapshotData
+        self.sessionGeneration = sessionGeneration
+        self.integrityTag = integrityTag
         self.createdAt = createdAt
     }
 
