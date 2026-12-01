@@ -79,6 +79,7 @@ final class ConfigurablePersistenceService: SessionPersistenceProviding {
     private let backing: SwiftDataSessionPersistenceService
     var shouldFailSave = false
     var shouldFailFetchActive = false
+    private(set) var saveCallCount = 0
 
     init(modelContext: ModelContext) {
         self.backing = SwiftDataSessionPersistenceService(modelContext: modelContext)
@@ -108,6 +109,7 @@ final class ConfigurablePersistenceService: SessionPersistenceProviding {
     }
 
     func save() throws {
+        saveCallCount += 1
         if shouldFailSave {
             throw MockPersistenceFailure(message: "Simulated save failure")
         }

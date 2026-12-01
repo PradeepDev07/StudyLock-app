@@ -74,16 +74,12 @@ struct SessionSetupView: View {
         }
         .onAppear {
             customDurationText = "\(coordinator.sessionDraft.durationMinutes)"
+            coordinator.sessionDraft.hasScheduledStart = false
         }
         .onChange(of: coordinator.sessionDraft.durationMinutes) { _, newValue in
             let expected = "\(newValue)"
             if Int(customDurationText.trimmingCharacters(in: .whitespacesAndNewlines)) != newValue {
                 customDurationText = expected
-            }
-        }
-        .onChange(of: coordinator.sessionDraft.hasScheduledStart) { _, isEnabled in
-            if isEnabled && coordinator.sessionDraft.scheduledStartAt <= Date() {
-                coordinator.sessionDraft.scheduledStartAt = Date().addingTimeInterval(300)
             }
         }
         .alert(
@@ -207,29 +203,21 @@ struct SessionSetupView: View {
 
                 Divider()
 
-                Toggle(isOn: $coordinator.sessionDraft.hasScheduledStart) {
+                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Schedule Future Start (Optional)")
+                        Text("Scheduled Future Start")
                             .font(StudyLockTypography.bodyMedium)
                             .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Specify an upcoming start time before the lock engages.")
+                        Text("Scheduled future starts are not yet available. Sessions start immediately when confirmed.")
                             .font(StudyLockTypography.caption)
                             .foregroundStyle(StudyLockTheme.secondaryText)
                     }
-                }
-                .disabled(!isEditable)
-
-                if coordinator.sessionDraft.hasScheduledStart {
-                    DatePicker(
-                        "Scheduled Start",
-                        selection: $coordinator.sessionDraft.scheduledStartAt,
-                        displayedComponents: [.date, .hourAndMinute]
+                    Spacer()
+                    StatusBadge(
+                        title: "Coming Later",
+                        systemImage: "calendar.badge.clock",
+                        tone: .neutral
                     )
-                    .disabled(!isEditable)
-
-                    Text("Note: In Phase 2, clicking Start Study Session begins the session immediately using the current timestamp.")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
                 }
             }
         }
@@ -475,9 +463,7 @@ struct SessionSetupView: View {
                 )
                 summaryRow(
                     label: "Start Mode",
-                    value: coordinator.sessionDraft.hasScheduledStart
-                        ? "Scheduled: \(coordinator.sessionDraft.scheduledStartAt.formatted(date: .abbreviated, time: .shortened))"
-                        : "Immediate upon start"
+                    value: "Immediate upon start"
                 )
                 summaryRow(label: "Strictness", value: coordinator.sessionDraft.strictness.title)
                 summaryRow(

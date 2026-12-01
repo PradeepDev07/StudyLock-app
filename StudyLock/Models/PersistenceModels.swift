@@ -147,6 +147,15 @@ final class StudySessionRecord {
         }
 
         let resolvedDuration = durationSecondsOverride ?? TimeInterval(draft.durationMinutes * 60)
+        do {
+            _ = try CodableDataHelper.encodeStrict(draft.allowedApplications)
+            _ = try CodableDataHelper.encodeStrict(draft.allowedWebsites)
+        } catch {
+            throw SessionRecordValidationError.invalidConfiguration([
+                "Failed to encode session rules: \(error.localizedDescription)"
+            ])
+        }
+
         return StudySessionRecord(
             name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             goal: draft.goal.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -415,4 +415,213 @@ final class SessionRecoveryAndDashboardTests: XCTestCase {
         XCTAssertEqual(metrics.totalCompletedCount, 2)
         XCTAssertEqual(metrics.totalStudySeconds, 3300, accuracy: 0.001)
     }
+
+    @MainActor
+    func testRecoverWithCorruptedSnapshotAndValidPersistedActiveRecordRepairsSnapshot() throws {
+        let (tempDir, _, snapshotURL) = makeTempPaths()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try Data("{corrupt-json".utf8).write(to: snapshotURL, options: [.atomic])
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start.addingTimeInterval(300), continuousUptimeSeconds: 1_300, bootSessionID: "BOOT-1")
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        let persistence = SwiftDataSessionPersistenceService(modelContext: container.mainContext)
+        let snapshotStore = ActiveSessionSnapshotStore(fileURL: snapshotURL)
+
+        let active = StudySessionRecord(
+            name: "Active With Corrupt Snapshot",
+            goal: "Repair snapshot",
+            durationSeconds: 1800,
+            state: .activeLocked,
+            startedAt: start,
+            scheduledEndAt: start.addingTimeInterval(1800)
+        )
+        try persistence.insert(active)
+        try persistence.save()
+
+        let engine = SessionEngine(
+            persistenceService: persistence,
+            snapshotStore: snapshotStore,
+            clock: clock,
+            tickInterval: .seconds(60)
+        )
+        let outcome = engine.recoverOnLaunch()
+
+        XCTAssertEqual(outcome, .restoredActive(sessionID: active.sessionID))
+        XCTAssertTrue(engine.hasActiveSession)
+        XCTAssertEqual(active.startedAt, start)
+        XCTAssertEqual(active.scheduledEndAt, start.addingTimeInterval(1800))
+        XCTAssertEqual(engine.remainingSeconds, 1500, accuracy: 0.001)
+        XCTAssertNotNil(engine.recoveryNotice)
+        if case let .validActive(repaired) = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
+            XCTAssertEqual(repaired.sessionID, active.sessionID)
+        } else {
+            XCTFail("Expected repaired snapshot on disk")
+        }
+    }
+
+    @MainActor
+    func testRecoverWithMissingSnapshotAndActiveRecordRestoresAndRewritesSnapshot() throws {
+        let (tempDir, _, snapshotURL) = makeTempPaths()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start.addingTimeInterval(120), continuousUptimeSeconds: 5_000, bootSessionID: "BOOT-1")
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        let persistence = SwiftDataSessionPersistenceService(modelContext: container.mainContext)
+        let snapshotStore = ActiveSessionSnapshotStore(fileURL: snapshotURL)
+
+        let active = StudySessionRecord(
+            name: "Missing Snapshot Active",
+            durationSeconds: 600,
+            state: .activeLocked,
+            startedAt: start,
+            scheduledEndAt: start.addingTimeInterval(600)
+        )
+        try persistence.insert(active)
+        try persistence.save()
+
+        let engine = SessionEngine(
+            persistenceService: persistence,
+            snapshotStore: snapshotStore,
+            clock: clock,
+            tickInterval: .seconds(60)
+        )
+        let outcome = engine.recoverOnLaunch()
+
+        XCTAssertEqual(outcome, .restoredActive(sessionID: active.sessionID))
+        XCTAssertTrue(engine.hasActiveSession)
+        XCTAssertEqual(engine.remainingSeconds, 480, accuracy: 0.001)
+        XCTAssertEqual(active.startedAt, start)
+        if case let .validActive(rewritten) = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
+            XCTAssertEqual(rewritten.sessionID, active.sessionID)
+            XCTAssertEqual(rewritten.startedAt, start)
+        } else {
+            XCTFail("Expected snapshot rewritten on disk")
+        }
+    }
+
+    @MainActor
+    func testRecoverWithMissingStartedAtAndFetchFailureAndSnapshotFailure() throws {
+        let (tempDir, _, snapshotURL) = makeTempPaths()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let clock = MockClockSource()
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        let persistence = ConfigurablePersistenceService(modelContext: container.mainContext)
+        let snapshotStore = ConfigurableSnapshotStore(fileURL: snapshotURL)
+
+        // 1. Missing startedAt record reconciles cleanly to cancelledBeforeStart
+        let broken = StudySessionRecord(
+            name: "Missing Start Timestamp",
+            durationSeconds: 600,
+            state: .activeLocked,
+            startedAt: nil
+        )
+        try persistence.insert(broken)
+        try persistence.save()
+
+        let engine = SessionEngine(
+            persistenceService: persistence,
+            snapshotStore: snapshotStore,
+            clock: clock,
+            tickInterval: .seconds(60)
+        )
+        let outcome = engine.recoverOnLaunch()
+        guard case .recoveredFromInvalidSnapshot = outcome else {
+            return XCTFail("Expected .recoveredFromInvalidSnapshot, got \(outcome)")
+        }
+        XCTAssertFalse(engine.hasActiveSession)
+        XCTAssertEqual(broken.state, .unlocked)
+        XCTAssertEqual(broken.endReason, .cancelledBeforeStart)
+        XCTAssertNotNil(engine.recoveryNotice)
+
+        // 2. fetchActiveSessions() failure surfaces .failed and coordinator error
+        persistence.shouldFailFetchActive = true
+        let coordinator = AppCoordinator(sessionEngine: engine)
+        coordinator.performLaunchRecovery()
+        XCTAssertNotNil(engine.lastError)
+        XCTAssertNotNil(coordinator.displayedErrorMessage)
+        persistence.shouldFailFetchActive = false
+
+        // 3. Duplicate active reconciliation persistence failure rolls back and returns .failed
+        let dup1 = StudySessionRecord(
+            name: "Dup 1",
+            durationSeconds: 600,
+            state: .activeLocked,
+            startedAt: clock.now.addingTimeInterval(-100),
+            scheduledEndAt: clock.now.addingTimeInterval(500)
+        )
+        let dup2 = StudySessionRecord(
+            name: "Dup 2",
+            durationSeconds: 600,
+            state: .activeLocked,
+            startedAt: clock.now.addingTimeInterval(-50),
+            scheduledEndAt: clock.now.addingTimeInterval(550)
+        )
+        try persistence.insert(dup1)
+        try persistence.insert(dup2)
+        try persistence.save()
+
+        persistence.shouldFailSave = true
+        let failedReconcile = engine.recoverOnLaunch()
+        guard case .failed = failedReconcile else {
+            return XCTFail("Expected .failed when duplicate reconciliation save fails, got \(failedReconcile)")
+        }
+        XCTAssertEqual(dup1.state, .activeLocked)
+        XCTAssertNil(dup1.endedAt)
+        XCTAssertNotNil(engine.lastError)
+        persistence.shouldFailSave = false
+
+        // 4. Snapshot write failure during active record fallback still restores active session and surfaces error
+        try? FileManager.default.removeItem(at: snapshotURL)
+        snapshotStore.shouldFailSave = true
+        let snapshotFailOutcome = engine.recoverOnLaunch()
+        XCTAssertEqual(snapshotFailOutcome, .restoredActive(sessionID: dup2.sessionID))
+        XCTAssertTrue(engine.hasActiveSession)
+        guard case .snapshotFailed = engine.lastError else {
+            return XCTFail("Expected .snapshotFailed on engine.lastError, got \(String(describing: engine.lastError))")
+        }
+        XCTAssertNotNil(engine.recoveryNotice)
+    }
+
+    @MainActor
+    func testStartSessionRejectsSnapshotOnlyConflictWithoutSwiftDataRecord() throws {
+        let (tempDir, _, snapshotURL) = makeTempPaths()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start.addingTimeInterval(10), continuousUptimeSeconds: 510, bootSessionID: "BOOT-1")
+        let snapshotStore = ActiveSessionSnapshotStore(fileURL: snapshotURL)
+        try snapshotStore.save(
+            ActiveSessionSnapshot(
+                sessionID: UUID(),
+                name: "Orphan Snapshot",
+                durationSeconds: 600,
+                strictness: .standardMultiApp,
+                state: .activeLocked,
+                startedAt: start,
+                plannedEndAt: start.addingTimeInterval(600),
+                lastPersistedAt: start,
+                startedContinuousSeconds: 500,
+                bootSessionID: "BOOT-1"
+            )
+        )
+
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        let engine = SessionEngine(
+            persistenceService: SwiftDataSessionPersistenceService(modelContext: container.mainContext),
+            snapshotStore: snapshotStore,
+            clock: clock,
+            tickInterval: .seconds(60)
+        )
+
+        XCTAssertThrowsError(
+            try engine.startSession(from: SessionConfigurationDraft(name: "Conflicting Start", durationMinutes: 25))
+        ) { error in
+            XCTAssertEqual(error as? SessionEngineError, .conflictingActiveSession)
+        }
+        XCTAssertFalse(engine.hasActiveSession)
+    }
 }

@@ -52,17 +52,22 @@ struct RootContainerView: View {
             Text(startupError ?? "")
         }
         .alert(
-            "Action Failed",
+            "Session Error",
             isPresented: Binding(
-                get: { coordinator.lastErrorMessage != nil },
-                set: { if !$0 { coordinator.lastErrorMessage = nil } }
+                get: { coordinator.displayedErrorMessage != nil },
+                set: { if !$0 { coordinator.dismissError() } }
             )
         ) {
+            if coordinator.canRetryPendingCompletion {
+                Button("Retry Completion Save") {
+                    coordinator.retryPendingCompletion()
+                }
+            }
             Button("OK", role: .cancel) {
-                coordinator.lastErrorMessage = nil
+                coordinator.dismissError()
             }
         } message: {
-            Text(coordinator.lastErrorMessage ?? "")
+            Text(coordinator.displayedErrorMessage ?? "")
         }
         .alert("Quit Blocked While Locked", isPresented: $coordinator.showingQuitBlockedNotice) {
             Button("Keep Session Running", role: .cancel) {}

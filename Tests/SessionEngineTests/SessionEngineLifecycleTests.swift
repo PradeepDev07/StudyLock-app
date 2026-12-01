@@ -1,3 +1,4 @@
+import AppKit
 import SwiftData
 import XCTest
 @testable import StudyLock
@@ -343,5 +344,186 @@ final class SessionEngineLifecycleTests: XCTestCase {
         XCTAssertNil(engine.lastCompletedSession)
         XCTAssertEqual(coordinator.selectedSection, .history)
         XCTAssertEqual(coordinator.currentState, .idle)
+    }
+
+    @MainActor
+    func testAutomaticCompletionPersistenceFailureSurfacesErrorThrottlesRetriesAndRecovers() throws {
+        let (tempDir, snapshotURL) = makeSnapshotURL()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let persistence = fixture.persistence
+        let snapshotStore = fixture.snapshotStore
+        let coordinator = AppCoordinator(sessionEngine: engine)
+
+        let record = try engine.startSession(
+            from: SessionConfigurationDraft(name: "Retry Check", durationMinutes: 10),
+            durationSecondsOverride: 10
+        )
+        XCTAssertEqual(persistence.saveCallCount, 1)
+
+        // Expire while persistence save fails.
+        clock.advance(seconds: 12)
+        persistence.shouldFailSave = true
+        engine.recalculate(reason: "Scheduled 1s tick", isPeriodicTick: true)
+
+        XCTAssertTrue(engine.hasActiveSession)
+        XCTAssertEqual(record.state, .activeLocked)
+        XCTAssertNil(record.endedAt)
+        XCTAssertNotNil(engine.lastError)
+        XCTAssertNotNil(coordinator.displayedErrorMessage)
+        XCTAssertTrue(coordinator.canRetryPendingCompletion)
+        XCTAssertEqual(persistence.saveCallCount, 2)
+        if case .expired = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
+            // Snapshot remains safely preserved on disk.
+        } else {
+            XCTFail("Expected expired snapshot to remain preserved when completion save fails")
+        }
+
+        // Subsequent periodic ticks inside the 15s cooldown must be throttled.
+        clock.advance(seconds: 5)
+        engine.recalculate(reason: "Scheduled 1s tick", isPeriodicTick: true)
+        XCTAssertEqual(persistence.saveCallCount, 2)
+
+        // Explicit retry after persistence recovers completes cleanly and clears error state.
+        persistence.shouldFailSave = false
+        coordinator.retryPendingCompletion()
+        XCTAssertEqual(persistence.saveCallCount, 3)
+        XCTAssertFalse(engine.hasActiveSession)
+        XCTAssertNil(engine.lastError)
+        XCTAssertNil(coordinator.displayedErrorMessage)
+        XCTAssertFalse(coordinator.canRetryPendingCompletion)
+        XCTAssertEqual(record.state, .unlocked)
+        XCTAssertEqual(record.endReason, .completedNormally)
+        XCTAssertEqual(engine.lastCompletedSession?.sessionID, record.sessionID)
+        XCTAssertEqual(snapshotStore.loadAndValidate(at: clock.now, clock: clock), .none)
+    }
+
+    @MainActor
+    func testCompletionPresentationNavigatesFromOtherSectionsOnlyOnce() throws {
+        let (tempDir, snapshotURL) = makeSnapshotURL()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sectionsToTest: [AppNavigationSection] = [.activeSession, .dashboard, .history, .settings]
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let coordinator = AppCoordinator(sessionEngine: engine)
+
+        for (index, section) in sectionsToTest.enumerated() {
+            let draft = SessionConfigurationDraft(name: "Section \(section.rawValue) #\(index)", durationMinutes: 10)
+            coordinator.sessionDraft = draft
+            coordinator.startSession(durationSecondsOverride: 10)
+            coordinator.selectedSection = section
+
+            clock.advance(seconds: 15)
+            engine.recalculate(reason: "Expired while on \(section.rawValue)")
+
+            XCTAssertEqual(coordinator.selectedSection, .activeSession)
+            XCTAssertNotNil(engine.lastCompletedSession)
+
+            // User navigates away without hitting dismiss button -> duplicate completion does not hijack navigation.
+            coordinator.selectedSection = .history
+            _ = try engine.completeActiveSession(reason: .completedNormally)
+            XCTAssertEqual(coordinator.selectedSection, .history)
+
+            coordinator.dismissCompletedSession(goToHistory: false)
+            XCTAssertEqual(coordinator.selectedSection, .dashboard)
+        }
+    }
+
+    @MainActor
+    func testScheduledFutureStartIsRejectedInPhase2() throws {
+        let (tempDir, snapshotURL) = makeSnapshotURL()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let clock = MockClockSource()
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+
+        let scheduledDraft = SessionConfigurationDraft(
+            name: "Scheduled Session",
+            durationMinutes: 30,
+            hasScheduledStart: true,
+            scheduledStartAt: clock.now.addingTimeInterval(300)
+        )
+        XCTAssertThrowsError(try engine.startSession(from: scheduledDraft)) { error in
+            guard case .invalidConfiguration = error as? SessionEngineError else {
+                return XCTFail("Expected .invalidConfiguration for scheduled start, got \(error)")
+            }
+        }
+        XCTAssertFalse(engine.hasActiveSession)
+        XCTAssertEqual(engine.currentState, .idle)
+    }
+
+    @MainActor
+    func testSystemLifecycleMonitorHandlesSleepWakeBecomeActiveAndIdempotentTermination() throws {
+        let (tempDir, snapshotURL) = makeSnapshotURL()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start, continuousUptimeSeconds: 1_000, bootSessionID: "BOOT-1")
+        let fixture = try makeFixture(snapshotURL: snapshotURL, clock: clock)
+        let engine = fixture.engine
+        let snapshotStore = fixture.snapshotStore
+
+        let wsCenter = NotificationCenter()
+        let appCenter = NotificationCenter()
+        let monitor = SystemLifecycleMonitor(
+            engine: engine,
+            workspaceNotificationCenter: wsCenter,
+            appNotificationCenter: appCenter
+        )
+
+        let record = try engine.startSession(
+            from: SessionConfigurationDraft(name: "Lifecycle Monitor", durationMinutes: 10),
+            durationSecondsOverride: 60
+        )
+
+        // 1. Sleep notification persists snapshot synchronously on main thread
+        clock.advance(seconds: 15)
+        wsCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        if case let .validActive(snapshot) = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
+            XCTAssertEqual(snapshot.lastPersistedAt, clock.now)
+        } else {
+            XCTFail("Expected snapshot persisted synchronously on willSleepNotification")
+        }
+
+        // 2. Wake notification recalculates remaining time
+        clock.simulateSleepAndWake(sleepSeconds: 25)
+        wsCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertTrue(engine.hasActiveSession)
+        XCTAssertEqual(engine.remainingSeconds, 20, accuracy: 0.001)
+
+        // 3. Become active notification detects expiration and completes once
+        clock.simulateSleepAndWake(sleepSeconds: 25)
+        appCenter.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertFalse(engine.hasActiveSession)
+        XCTAssertEqual(record.state, .unlocked)
+        XCTAssertEqual(record.endReason, .completedNormally)
+
+        // 4. Duplicate termination notifications/calls are idempotent
+        let second = try engine.startSession(
+            from: SessionConfigurationDraft(name: "Second Termination Check", durationMinutes: 10),
+            durationSecondsOverride: 60
+        )
+        clock.advance(seconds: 10)
+        let firstTerminateTimestamp = clock.now
+        appCenter.post(name: NSApplication.willTerminateNotification, object: nil)
+        clock.advance(seconds: 5)
+        engine.handleAppWillTerminate()
+
+        if case let .validActive(snapshot) = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
+            XCTAssertEqual(snapshot.sessionID, second.sessionID)
+            XCTAssertEqual(snapshot.lastPersistedAt, firstTerminateTimestamp)
+        } else {
+            XCTFail("Expected snapshot persisted once during idempotent termination handling")
+        }
+
+        withExtendedLifetime(monitor) {}
     }
 }

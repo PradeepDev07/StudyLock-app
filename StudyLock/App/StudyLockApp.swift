@@ -1,8 +1,10 @@
+import os
 import SwiftData
 import SwiftUI
 
 @main
 struct StudyLockApp: App {
+    private static let logger = Logger(subsystem: "com.studylock.app", category: "StudyLockApp")
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var coordinator: AppCoordinator
 
@@ -20,17 +22,23 @@ struct StudyLockApp: App {
             container = persistent
             initError = nil
         } catch {
-            // Fall back to an in-memory container so the app can still launch and surface the storage error cleanly.
-            guard let fallback = try? PersistenceContainer.makeContainer(inMemory: true) else {
-                fatalError("Failed to initialize both persistent and in-memory ModelContainer: \(error)")
+            Self.logger.error("Persistent container or seed initialization failed: \(error.localizedDescription, privacy: .public)")
+            let fallback: ModelContainer
+            do {
+                fallback = try PersistenceContainer.makeContainer(inMemory: true)
+            } catch let fallbackError {
+                fatalError("Failed to initialize both persistent (\(error)) and in-memory (\(fallbackError)) ModelContainer")
             }
+
+            var combinedError = "Local database initialization failed (\(error.localizedDescription)). Running in temporary in-memory mode."
             do {
                 try SeedDataProvider.seedIfNeeded(in: fallback.mainContext)
-            } catch {
-                // Keep fallback container usable even if seeding fails.
+            } catch let seedError {
+                Self.logger.error("Fallback seed initialization failed: \(seedError.localizedDescription, privacy: .public)")
+                combinedError += " Default presets could not be seeded (\(seedError.localizedDescription))."
             }
             container = fallback
-            initError = error.localizedDescription
+            initError = combinedError
         }
 
         let persistenceService = SwiftDataSessionPersistenceService(modelContext: container.mainContext)

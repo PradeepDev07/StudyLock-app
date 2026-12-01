@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct AllowedApplicationEntry: Codable, Hashable, Sendable, Identifiable {
     let id: UUID
@@ -138,17 +139,30 @@ enum DevelopmentDurationOption: Int, CaseIterable, Identifiable, Sendable {
 }
 
 enum CodableDataHelper {
-    private static let encoder = JSONEncoder()
-    private static let decoder = JSONDecoder()
+    private static let logger = Logger(subsystem: "com.studylock.app", category: "CodableDataHelper")
+
+    static func encodeStrict<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        return try encoder.encode(value)
+    }
 
     static func encode<T: Encodable>(_ value: T) -> Data {
-        (try? encoder.encode(value)) ?? Data()
+        do {
+            return try encodeStrict(value)
+        } catch {
+            logger.error("Failed encoding \(String(describing: T.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return Data()
+        }
     }
 
     static func decode<T: Decodable>(_ type: T.Type, from data: Data, fallback: T) -> T {
-        guard !data.isEmpty, let value = try? decoder.decode(type, from: data) else {
+        guard !data.isEmpty else { return fallback }
+        do {
+            let decoder = JSONDecoder()
+            return try decoder.decode(type, from: data)
+        } catch {
+            logger.error("Failed decoding \(String(describing: T.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
             return fallback
         }
-        return value
     }
 }

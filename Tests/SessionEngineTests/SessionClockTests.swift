@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import StudyLock
 
@@ -193,5 +194,82 @@ final class SessionClockTests: XCTestCase {
 
         try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(counter.count, countAtStop)
+    }
+
+    func testForwardWallClockJumpDoesNotPrematurelyExpireSameBootSession() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let plannedEnd = start.addingTimeInterval(600)
+
+        let forwardJump = SessionTimingCalculator.evaluate(
+            startedAt: start,
+            plannedEndAt: plannedEnd,
+            durationSeconds: 600,
+            startedContinuousSeconds: 1_000,
+            startedBootSessionID: "BOOT-1",
+            now: start.addingTimeInterval(7200),
+            nowContinuousSeconds: 1_120,
+            nowBootSessionID: "BOOT-1"
+        )
+        XCTAssertEqual(forwardJump.elapsedSeconds, 120, accuracy: 0.001)
+        XCTAssertEqual(forwardJump.remainingSeconds, 480, accuracy: 0.001)
+        XCTAssertEqual(forwardJump.progress, 0.2, accuracy: 0.001)
+        XCTAssertFalse(forwardJump.isExpired)
+    }
+
+    func testSystemClockSourceReturnsContinuousUptimeAndBootSessionID() {
+        let systemClock = SystemClockSource()
+        let firstUptime = systemClock.continuousUptimeSeconds
+        let secondUptime = systemClock.continuousUptimeSeconds
+        let bootID = systemClock.bootSessionID
+
+        XCTAssertNotNil(firstUptime)
+        XCTAssertNotNil(secondUptime)
+        if let firstUptime, let secondUptime {
+            XCTAssertGreaterThan(firstUptime, 0)
+            XCTAssertGreaterThanOrEqual(secondUptime, firstUptime)
+        }
+        XCTAssertNotNil(bootID)
+        XCTAssertFalse(bootID?.isEmpty ?? true)
+    }
+
+    @MainActor
+    func testSessionClockMonitorDrivesAutomaticSessionEngineCompletion() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockClockEngineTests-\(UUID().uuidString)", isDirectory: true)
+        let snapshotURL = tempDir.appendingPathComponent("active_session.json", isDirectory: false)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MockClockSource(now: start, continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        let persistence = SwiftDataSessionPersistenceService(modelContext: container.mainContext)
+        let snapshotStore = ActiveSessionSnapshotStore(fileURL: snapshotURL)
+        let engine = SessionEngine(
+            persistenceService: persistence,
+            snapshotStore: snapshotStore,
+            clock: clock,
+            tickInterval: .milliseconds(25)
+        )
+
+        var completedID: UUID?
+        engine.onSessionCompleted = { session in
+            completedID = session.sessionID
+        }
+
+        let record = try engine.startSession(
+            from: SessionConfigurationDraft(name: "Monitor Tick Completion", durationMinutes: 10),
+            durationSecondsOverride: 10
+        )
+        clock.advance(seconds: 12)
+
+        for _ in 0..<80 where completedID == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(completedID, record.sessionID)
+        XCTAssertFalse(engine.hasActiveSession)
+        XCTAssertEqual(engine.currentState, .unlocked)
+        XCTAssertEqual(record.endReason, .completedNormally)
+        XCTAssertEqual(snapshotStore.loadAndValidate(at: clock.now, clock: clock), .none)
     }
 }

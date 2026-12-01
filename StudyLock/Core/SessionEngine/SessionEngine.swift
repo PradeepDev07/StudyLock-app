@@ -88,17 +88,21 @@ final class SessionEngine {
     private(set) var lastCompletedSession: StudySessionRecord?
     private(set) var remainingSeconds: TimeInterval = 0
     private(set) var progress: Double = 0
+    private(set) var nextAutoCompletionRetryAt: Date?
     var recoveryNotice: String?
     var lastError: SessionEngineError?
+    var onSessionCompleted: (@MainActor (StudySessionRecord) -> Void)?
 
     private let persistenceService: any SessionPersistenceProviding
     private let snapshotStore: any ActiveSessionSnapshotStoring
     private let clock: any ClockSource
     private let clockMonitor: SessionClockMonitor
     private let tickInterval: Duration
+    private let completionRetryCooldownSeconds: TimeInterval
 
     private var activeStartContinuousSeconds: TimeInterval?
     private var activeBootSessionID: String?
+    private var hasHandledTermination = false
 
     var hasActiveSession: Bool {
         activeSession != nil && stateMachine.currentState.isLocked
@@ -113,13 +117,19 @@ final class SessionEngine {
         snapshotStore: any ActiveSessionSnapshotStoring = ActiveSessionSnapshotStore(),
         clock: any ClockSource = SystemClockSource(),
         clockMonitor: SessionClockMonitor = SessionClockMonitor(),
-        tickInterval: Duration = .seconds(1)
+        tickInterval: Duration = .seconds(1),
+        completionRetryCooldownSeconds: TimeInterval = 15
     ) {
         self.persistenceService = persistenceService
         self.snapshotStore = snapshotStore
         self.clock = clock
         self.clockMonitor = clockMonitor
         self.tickInterval = tickInterval
+        self.completionRetryCooldownSeconds = max(0, completionRetryCooldownSeconds)
+    }
+
+    func clearLastError() {
+        lastError = nil
     }
 
     func enterConfiguration() {
@@ -189,6 +199,14 @@ final class SessionEngine {
             break
         }
 
+        guard !draft.hasScheduledStart else {
+            let error = SessionEngineError.invalidConfiguration([
+                "Scheduled future starts are not yet available. Disable scheduled start to begin immediately."
+            ])
+            lastError = error
+            throw error
+        }
+
         let startedAt = clock.now
         let record: StudySessionRecord
         do {
@@ -223,12 +241,14 @@ final class SessionEngine {
             try persistenceService.insert(record)
             try persistenceService.save()
         } catch {
+            var cleanupDetail = ""
             do {
                 try persistenceService.delete(record)
             } catch let cleanupError {
                 Self.logger.error("Failed to clean up session record after save failure: \(cleanupError.localizedDescription, privacy: .public)")
+                cleanupDetail = " (Cleanup also failed: \(cleanupError.localizedDescription))"
             }
-            let mapped = SessionEngineError.persistenceFailed(error.localizedDescription)
+            let mapped = SessionEngineError.persistenceFailed("\(error.localizedDescription)\(cleanupDetail)")
             lastError = mapped
             Self.logger.error("Session start persistence failed: \(mapped.localizedDescription, privacy: .public)")
             throw mapped
@@ -280,28 +300,50 @@ final class SessionEngine {
         activeStartContinuousSeconds = startedContinuous
         activeBootSessionID = bootID
         recoveryNotice = nil
+        nextAutoCompletionRetryAt = nil
+        hasHandledTermination = false
 
         updateTimingMetrics(for: record)
         startClock()
         return record
     }
 
-    func recalculate(reason: String = "Clock tick") {
+    func recalculate(reason: String = "Clock tick", isPeriodicTick: Bool = false) {
         guard let session = activeSession, stateMachine.currentState == .activeLocked else {
             return
         }
 
         let evaluation = updateTimingMetrics(for: session)
-        if evaluation.isExpired {
-            Self.logger.info("Active session expired (\(reason, privacy: .public)); completing session.")
-            do {
-                try completeActiveSession(reason: .completedNormally)
-            } catch let engineError as SessionEngineError {
-                lastError = engineError
-            } catch {
-                lastError = .persistenceFailed(error.localizedDescription)
-            }
+        guard evaluation.isExpired else {
+            return
         }
+
+        if isPeriodicTick, let retryAt = nextAutoCompletionRetryAt, clock.now < retryAt {
+            return
+        }
+
+        Self.logger.info("Active session expired (\(reason, privacy: .public)); completing session.")
+        do {
+            _ = try completeActiveSession(reason: .completedNormally)
+        } catch let engineError as SessionEngineError {
+            lastError = engineError
+            nextAutoCompletionRetryAt = clock.now.addingTimeInterval(completionRetryCooldownSeconds)
+        } catch {
+            lastError = .persistenceFailed(error.localizedDescription)
+            nextAutoCompletionRetryAt = clock.now.addingTimeInterval(completionRetryCooldownSeconds)
+        }
+    }
+
+    @discardableResult
+    func retryPendingCompletion() throws -> StudySessionRecord? {
+        guard let session = activeSession else {
+            return nil
+        }
+        let evaluation = updateTimingMetrics(for: session)
+        guard evaluation.isExpired else {
+            return nil
+        }
+        return try completeActiveSession(reason: .completedNormally)
     }
 
     @discardableResult
@@ -316,8 +358,10 @@ final class SessionEngine {
                 try snapshotStore.clear()
             } catch {
                 Self.logger.error("Failed to clear snapshot during idempotent completion: \(error.localizedDescription, privacy: .public)")
+                recoveryNotice = "Session was already completed, but snapshot cleanup failed: \(error.localizedDescription)"
             }
             activeSession = nil
+            nextAutoCompletionRetryAt = nil
             return session
         }
 
@@ -366,6 +410,7 @@ final class SessionEngine {
             session.endedAt = previousEndedAt
             session.state = previousState
             session.endReason = previousEndReason
+            nextAutoCompletionRetryAt = clock.now.addingTimeInterval(completionRetryCooldownSeconds)
             if previousState == .activeLocked {
                 startClock()
             }
@@ -402,12 +447,15 @@ final class SessionEngine {
             stateMachine = SessionStateMachine(initialState: .unlocked)
         }
 
+        lastError = nil
+        nextAutoCompletionRetryAt = nil
         lastCompletedSession = session
         activeSession = nil
         activeStartContinuousSeconds = nil
         activeBootSessionID = nil
         remainingSeconds = 0
         progress = reason == .completedNormally || reason == .recoveredExpired ? 1.0 : session.actualFocusedSeconds(asOf: completionTime) / max(1, session.durationSeconds)
+        onSessionCompleted?(session)
         return session
     }
 
@@ -415,6 +463,8 @@ final class SessionEngine {
     func recoverOnLaunch() -> SessionRecoveryOutcome {
         clockMonitor.stop()
         lastError = nil
+        nextAutoCompletionRetryAt = nil
+        hasHandledTermination = false
 
         let persistedActive: [StudySessionRecord]
         do {
@@ -437,11 +487,23 @@ final class SessionEngine {
                 Self.logger.error("Failed clearing invalid snapshot: \(error.localizedDescription, privacy: .public)")
                 clearFailureNote = " Failed to remove invalid snapshot file: \(error.localizedDescription)."
             }
-            if let fallbackRecord = selectNewestValidRecord(from: persistedActive) {
-                reconcileDuplicateActiveRecords(keeping: fallbackRecord.sessionID, among: persistedActive)
-                return restoreOrExpireRecord(fallbackRecord, continuousSeconds: nil, bootSessionID: nil, extraNotice: "Repaired invalid snapshot (\(reason)).")
+            do {
+                if let fallbackRecord = selectNewestValidRecord(from: persistedActive) {
+                    try reconcileDuplicateActiveRecords(keeping: fallbackRecord.sessionID, among: persistedActive)
+                    return restoreOrExpireRecord(
+                        fallbackRecord,
+                        continuousSeconds: nil,
+                        bootSessionID: nil,
+                        extraNotice: "Repaired invalid snapshot (\(reason)).\(clearFailureNote ?? "")"
+                    )
+                }
+                try reconcileDuplicateActiveRecords(keeping: nil, among: persistedActive)
+            } catch {
+                let mapped = SessionEngineError.recoveryFailed(error.localizedDescription)
+                lastError = mapped
+                Self.logger.error("Launch recovery failed reconciling active records after invalid snapshot: \(mapped.localizedDescription, privacy: .public)")
+                return .failed(mapped)
             }
-            reconcileDuplicateActiveRecords(keeping: nil, among: persistedActive)
             activeSession = nil
             stateMachine = SessionStateMachine(initialState: .idle)
             remainingSeconds = 0
@@ -456,16 +518,26 @@ final class SessionEngine {
             return recoverFromSnapshot(snapshot, isExpired: true, persistedActive: persistedActive)
 
         case .none:
-            guard let record = selectNewestValidRecord(from: persistedActive) else {
-                reconcileDuplicateActiveRecords(keeping: nil, among: persistedActive)
-                activeSession = nil
-                if stateMachine.currentState.isLocked {
-                    stateMachine = SessionStateMachine(initialState: .idle)
+            do {
+                guard let record = selectNewestValidRecord(from: persistedActive) else {
+                    if let invalidRecord = persistedActive.first {
+                        try reconcileDuplicateActiveRecords(keeping: invalidRecord.sessionID, among: persistedActive)
+                        return restoreOrExpireRecord(invalidRecord, continuousSeconds: nil, bootSessionID: nil, extraNotice: nil)
+                    }
+                    activeSession = nil
+                    if stateMachine.currentState.isLocked {
+                        stateMachine = SessionStateMachine(initialState: .idle)
+                    }
+                    return .none
                 }
-                return .none
+                try reconcileDuplicateActiveRecords(keeping: record.sessionID, among: persistedActive)
+                return restoreOrExpireRecord(record, continuousSeconds: nil, bootSessionID: nil, extraNotice: nil)
+            } catch {
+                let mapped = SessionEngineError.recoveryFailed(error.localizedDescription)
+                lastError = mapped
+                Self.logger.error("Launch recovery failed reconciling active records: \(mapped.localizedDescription, privacy: .public)")
+                return .failed(mapped)
             }
-            reconcileDuplicateActiveRecords(keeping: record.sessionID, among: persistedActive)
-            return restoreOrExpireRecord(record, continuousSeconds: nil, bootSessionID: nil, extraNotice: nil)
         }
     }
 
@@ -475,14 +547,16 @@ final class SessionEngine {
     }
 
     func handleSystemDidWake() {
-        recalculate(reason: "System did wake")
+        recalculate(reason: "System did wake", isPeriodicTick: false)
     }
 
     func handleAppDidBecomeActive() {
-        recalculate(reason: "Application did become active")
+        recalculate(reason: "Application did become active", isPeriodicTick: false)
     }
 
     func handleAppWillTerminate() {
+        guard !hasHandledTermination else { return }
+        hasHandledTermination = true
         clockMonitor.stop()
         guard let session = activeSession, stateMachine.currentState == .activeLocked else { return }
         persistCurrentSnapshotState(for: session)
@@ -497,14 +571,20 @@ final class SessionEngine {
             if let existing = try persistenceService.fetchSession(id: snapshot.sessionID) {
                 if existing.state == .unlocked && existing.endedAt != nil {
                     // Crash occurred after SwiftData marked completion but before snapshot file removal.
+                    var clearFailureMessage: String?
                     do {
                         try snapshotStore.clear()
                     } catch {
                         Self.logger.error("Failed to remove stale snapshot for completed session: \(error.localizedDescription, privacy: .public)")
+                        clearFailureMessage = "Completed session had a stale snapshot file that could not be removed: \(error.localizedDescription)"
                     }
-                    reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
+                    try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
                     activeSession = nil
                     stateMachine = SessionStateMachine(initialState: .idle)
+                    if let clearFailureMessage {
+                        recoveryNotice = clearFailureMessage
+                        lastError = .snapshotFailed(clearFailureMessage)
+                    }
                     return .none
                 }
 
@@ -525,7 +605,7 @@ final class SessionEngine {
                     try persistenceService.save()
                 }
 
-                reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
+                try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
                 if isExpired {
                     return expireRecoveredRecord(existing)
                 }
@@ -550,7 +630,7 @@ final class SessionEngine {
                 )
                 try persistenceService.insert(reconstructed)
                 try persistenceService.save()
-                reconcileDuplicateActiveRecords(keeping: reconstructed.sessionID, among: persistedActive)
+                try reconcileDuplicateActiveRecords(keeping: reconstructed.sessionID, among: persistedActive)
 
                 if isExpired {
                     return expireRecoveredRecord(reconstructed)
@@ -577,13 +657,22 @@ final class SessionEngine {
         extraNotice: String?
     ) -> SessionRecoveryOutcome {
         guard let startedAt = record.startedAt, record.durationSeconds > 0 else {
+            let previousState = record.state
+            let previousEndedAt = record.endedAt
+            let previousEndReason = record.endReason
             record.state = .unlocked
             record.endedAt = record.startedAt ?? record.createdAt
             record.endReason = record.startedAt == nil ? .cancelledBeforeStart : .recoveredExpired
             do {
                 try persistenceService.save()
             } catch {
+                record.state = previousState
+                record.endedAt = previousEndedAt
+                record.endReason = previousEndReason
+                let mapped = SessionEngineError.recoveryFailed(error.localizedDescription)
+                lastError = mapped
                 Self.logger.error("Failed saving invalid record reconciliation: \(error.localizedDescription, privacy: .public)")
+                return .failed(mapped)
             }
             let reason = "Persisted session record was missing start timestamp."
             recoveryNotice = extraNotice ?? reason
@@ -620,16 +709,20 @@ final class SessionEngine {
             startedContinuousSeconds: continuousSeconds ?? clock.continuousUptimeSeconds,
             bootSessionID: bootSessionID ?? clock.bootSessionID
         )
+        var snapshotWarning: String?
         do {
             try snapshotStore.save(snapshot)
         } catch {
             Self.logger.error("Failed to rewrite snapshot during record recovery: \(error.localizedDescription, privacy: .public)")
+            lastError = .snapshotFailed(error.localizedDescription)
+            snapshotWarning = "Recovered active session, but failed to update recovery snapshot: \(error.localizedDescription)"
         }
+        let combinedNotice = [extraNotice, snapshotWarning].compactMap { $0 }.joined(separator: " ")
         return restoreActiveRecord(
             record,
             continuousSeconds: snapshot.startedContinuousSeconds,
             bootSessionID: snapshot.bootSessionID,
-            notice: extraNotice
+            notice: combinedNotice.isEmpty ? nil : combinedNotice
         )
     }
 
@@ -656,8 +749,10 @@ final class SessionEngine {
     }
 
     private func expireRecoveredRecord(_ record: StudySessionRecord) -> SessionRecoveryOutcome {
+        record.state = .activeLocked
         activeSession = record
         stateMachine = SessionStateMachine(initialState: .activeLocked)
+        updateTimingMetrics(for: record)
         do {
             _ = try completeActiveSession(reason: .recoveredExpired)
             recoveryNotice = "Session '\(record.name)' finished while StudyLock was closed and has been marked completed."
@@ -679,9 +774,11 @@ final class SessionEngine {
             .first
     }
 
-    private func reconcileDuplicateActiveRecords(keeping keeperID: UUID?, among records: [StudySessionRecord]) {
+    private func reconcileDuplicateActiveRecords(keeping keeperID: UUID?, among records: [StudySessionRecord]) throws {
         let duplicates = records.filter { $0.sessionID != keeperID && $0.state.isLocked && $0.endedAt == nil }
         guard !duplicates.isEmpty else { return }
+
+        let previousStates = duplicates.map { ($0, $0.state, $0.endedAt, $0.endReason) }
 
         for duplicate in duplicates {
             duplicate.state = .unlocked
@@ -697,7 +794,13 @@ final class SessionEngine {
         do {
             try persistenceService.save()
         } catch {
+            for (record, prevState, prevEndedAt, prevReason) in previousStates {
+                record.state = prevState
+                record.endedAt = prevEndedAt
+                record.endReason = prevReason
+            }
             Self.logger.error("Failed saving duplicate active record reconciliation: \(error.localizedDescription, privacy: .public)")
+            throw error
         }
     }
 
@@ -721,6 +824,7 @@ final class SessionEngine {
             try snapshotStore.save(snapshot)
         } catch {
             Self.logger.error("Failed persisting snapshot during lifecycle event: \(error.localizedDescription, privacy: .public)")
+            lastError = .snapshotFailed(error.localizedDescription)
         }
     }
 
@@ -749,7 +853,7 @@ final class SessionEngine {
 
     private func startClock() {
         clockMonitor.start(tickInterval: tickInterval) { [weak self] in
-            self?.recalculate(reason: "Scheduled 1s tick")
+            self?.recalculate(reason: "Scheduled 1s tick", isPeriodicTick: true)
         }
     }
 }

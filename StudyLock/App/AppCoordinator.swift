@@ -48,8 +48,21 @@ final class AppCoordinator {
     var showingQuitBlockedNotice = false
     var allowDevelopmentQuit = false
 
+    private var presentedCompletedSessionID: UUID?
+
     init(sessionEngine: SessionEngine) {
         self.sessionEngine = sessionEngine
+        sessionEngine.onSessionCompleted = { [weak self] completedSession in
+            self?.handleSessionCompleted(completedSession)
+        }
+    }
+
+    var displayedErrorMessage: String? {
+        lastErrorMessage ?? sessionEngine.lastError?.localizedDescription
+    }
+
+    var canRetryPendingCompletion: Bool {
+        sessionEngine.hasActiveSession && sessionEngine.remainingSeconds <= 0 && sessionEngine.lastError != nil
     }
 
     var currentState: SessionState {
@@ -108,6 +121,7 @@ final class AppCoordinator {
             )
         }
 
+        sessionDraft.hasScheduledStart = false
         sessionEngine.enterConfiguration()
         selectedSection = .sessionSetup
     }
@@ -142,6 +156,20 @@ final class AppCoordinator {
         }
     }
 
+    func retryPendingCompletion() {
+        do {
+            _ = try sessionEngine.retryPendingCompletion()
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    func dismissError() {
+        lastErrorMessage = nil
+        sessionEngine.clearLastError()
+    }
+
     func endSessionEarlyInDevelopment() {
         do {
             _ = try sessionEngine.completeActiveSession(reason: .endedEarlyInDevelopment)
@@ -155,6 +183,12 @@ final class AppCoordinator {
         sessionEngine.clearCompletedBanner()
         sessionDraft = SessionConfigurationDraft()
         selectedSection = goToHistory ? .history : .dashboard
+    }
+
+    private func handleSessionCompleted(_ session: StudySessionRecord) {
+        guard presentedCompletedSessionID != session.sessionID else { return }
+        presentedCompletedSessionID = session.sessionID
+        selectedSection = .activeSession
     }
 
     func completeOnboarding(preferences: AppPreferences?, context: ModelContext) {

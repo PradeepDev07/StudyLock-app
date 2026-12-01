@@ -3,11 +3,20 @@ import Foundation
 
 private final class ObserverTokenBox: @unchecked Sendable {
     private let lock = NSLock()
+    private var workspaceCenter: NotificationCenter?
+    private var appCenter: NotificationCenter?
     private var workspaceTokens: [NSObjectProtocol] = []
     private var appTokens: [NSObjectProtocol] = []
 
-    func store(workspace: [NSObjectProtocol], app: [NSObjectProtocol]) {
+    func store(
+        workspaceCenter: NotificationCenter,
+        appCenter: NotificationCenter,
+        workspace: [NSObjectProtocol],
+        app: [NSObjectProtocol]
+    ) {
         lock.lock()
+        self.workspaceCenter = workspaceCenter
+        self.appCenter = appCenter
         workspaceTokens = workspace
         appTokens = app
         lock.unlock()
@@ -15,19 +24,25 @@ private final class ObserverTokenBox: @unchecked Sendable {
 
     func removeAll() {
         lock.lock()
+        let wsCenter = workspaceCenter
+        let aCenter = appCenter
         let ws = workspaceTokens
         let app = appTokens
+        workspaceCenter = nil
+        appCenter = nil
         workspaceTokens = []
         appTokens = []
         lock.unlock()
 
-        let wsCenter = NSWorkspace.shared.notificationCenter
-        for token in ws {
-            wsCenter.removeObserver(token)
+        if let wsCenter {
+            for token in ws {
+                wsCenter.removeObserver(token)
+            }
         }
-        let appCenter = NotificationCenter.default
-        for token in app {
-            appCenter.removeObserver(token)
+        if let aCenter {
+            for token in app {
+                aCenter.removeObserver(token)
+            }
         }
     }
 }
@@ -37,9 +52,17 @@ private final class ObserverTokenBox: @unchecked Sendable {
 final class SystemLifecycleMonitor {
     private let tokenBox = ObserverTokenBox()
     private weak var engine: SessionEngine?
+    private let workspaceNotificationCenter: NotificationCenter
+    private let appNotificationCenter: NotificationCenter
 
-    init(engine: SessionEngine) {
+    init(
+        engine: SessionEngine,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        appNotificationCenter: NotificationCenter = .default
+    ) {
         self.engine = engine
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        self.appNotificationCenter = appNotificationCenter
         registerObservers()
     }
 
@@ -47,50 +70,64 @@ final class SystemLifecycleMonitor {
         tokenBox.removeAll()
     }
 
-    private func registerObservers() {
-        let wsCenter = NSWorkspace.shared.notificationCenter
-        let appCenter = NotificationCenter.default
+    nonisolated private static func dispatchToMainActor(_ action: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                action()
+            }
+        } else {
+            Task { @MainActor in
+                action()
+            }
+        }
+    }
 
-        let willSleep = wsCenter.addObserver(
+    private func registerObservers() {
+        let willSleep = workspaceNotificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            Self.dispatchToMainActor { [weak self] in
                 self?.engine?.handleSystemWillSleep()
             }
         }
 
-        let didWake = wsCenter.addObserver(
+        let didWake = workspaceNotificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            Self.dispatchToMainActor { [weak self] in
                 self?.engine?.handleSystemDidWake()
             }
         }
 
-        let didBecomeActive = appCenter.addObserver(
+        let didBecomeActive = appNotificationCenter.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            Self.dispatchToMainActor { [weak self] in
                 self?.engine?.handleAppDidBecomeActive()
             }
         }
 
-        let willTerminate = appCenter.addObserver(
+        let willTerminate = appNotificationCenter.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
-            queue: .main
+            queue: nil
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            Self.dispatchToMainActor { [weak self] in
                 self?.engine?.handleAppWillTerminate()
             }
         }
 
-        tokenBox.store(workspace: [willSleep, didWake], app: [didBecomeActive, willTerminate])
+        tokenBox.store(
+            workspaceCenter: workspaceNotificationCenter,
+            appCenter: appNotificationCenter,
+            workspace: [willSleep, didWake],
+            app: [didBecomeActive, willTerminate]
+        )
     }
 }
