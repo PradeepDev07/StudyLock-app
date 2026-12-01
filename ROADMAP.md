@@ -5,15 +5,15 @@
 - [x] Research macOS API feasibility, entitlements, Keychain/TCC signing constraints, and GitHub Actions `macos-26` runners
 - [x] Produce [TECHNICAL_FEASIBILITY.md](TECHNICAL_FEASIBILITY.md), [ARCHITECTURE.md](Documentation/ARCHITECTURE.md), [SECURITY_MODEL.md](Documentation/SECURITY_MODEL.md), and [README.md](README.md)
 
-## Phase 1 — Project Foundation (In Progress)
-- [ ] Configure `XcodeGen` (`project.yml`) for Swift 6, macOS 15.0+, `arm64`, unsandboxed entitlements, and `StudyLockTests`
-- [ ] Create `.github/workflows/macos-ci.yml` (`macos-26` Apple Silicon runner)
-- [ ] Implement Design System (`Theme`, `Typography`, `Spacing`, `ButtonStyles`, reusable components)
-- [ ] Implement SwiftData models (`StudySessionRecord`, `SessionPreset`, `AllowedApplicationItem`, `AllowedWebsiteRule`, `AppPreferences`, `StrictnessLevel`)
-- [ ] Implement explicit `SessionState` & `SessionStateMachine` + unit tests
-- [ ] Implement App Entry (`StudyLockApp`, `AppDelegate`, `AppCoordinator`) & Navigation shell
-- [ ] Implement Phase 1 views: Onboarding/Welcome, Dashboard, Session Configuration UI, Settings shell
-- [ ] Build and run `StudyLockTests` on GitHub Actions `macos-26`
+## Phase 1 — Project Foundation (Verified on CI; Interactive Mac GUI Smoke-Test Pending)
+- [x] Configure `XcodeGen` (`project.yml`) for Swift 6, macOS 15.0+, `arm64`, unsandboxed entitlements, and `StudyLockTests`
+- [x] Create `.github/workflows/macos-ci.yml` (`macos-26` Apple Silicon runner)
+- [x] Implement Design System (`Theme`, `Typography`, `Spacing`, `ButtonStyles`, reusable components)
+- [x] Implement SwiftData models (`StudySessionRecord`, `SessionPreset`, `AppPreferences`) & Codable config types (`AllowedApplicationEntry`, `AllowedWebsiteEntry`, `SessionConfigurationDraft`, `StrictnessLevel`)
+- [x] Implement explicit `SessionState` & `SessionStateMachine` + unit tests
+- [x] Implement App Entry (`StudyLockApp`, `AppDelegate`, `AppCoordinator`, `RootContainerView`) & Navigation shell
+- [x] Implement Phase 1 views: Onboarding/Welcome, Dashboard, Session Configuration UI, Presets Overview, History shell, Browser preview shell, Settings
+- [x] Build and run `StudyLockTests` on GitHub Actions `macos-26` (`18/18` passing in run `#46614362452`)
 
 ## Phase 2 — Session Functionality & Recovery
 - [ ] Implement `SessionClockMonitor` (timestamp + `CLOCK_CONTINUOUS_RAW` + `willSleep`/`didWake` + `kern.bootuuid` handling)
