@@ -18,7 +18,7 @@ struct ActiveSessionContainerView: View {
                 CardContainer {
                     EmptyStateView(
                         title: "No Active Study Session",
-                        message: "Configure and start a new study session from the Dashboard or New Session screen.",
+                        message: "Configure and start a new study session from the Dashboard, Environments, or New Session screen.",
                         systemImage: "timer",
                         actionTitle: "Configure Session",
                         action: { coordinator.openNewSession() }
@@ -33,10 +33,18 @@ struct ActiveSessionView: View {
     @Bindable var coordinator: AppCoordinator
     let session: StudySessionRecord
 
-    @State private var showingEarlyExitConfirm = false
+    @State private var showingCancelConfirm = false
 
     private var engine: SessionEngine {
         coordinator.sessionEngine
+    }
+
+    private var snapshot: EnvironmentSnapshot? {
+        engine.activeEnvironmentSnapshot
+    }
+
+    private var allowsEarlyCancellation: Bool {
+        snapshot?.restrictionPolicy.allowEarlyCancellation ?? true
     }
 
     private var startedAtText: String {
@@ -53,9 +61,9 @@ struct ActiveSessionView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
                     StatusBadge(
-                        title: "Active Session · Phase 2",
-                        systemImage: "lock.fill",
-                        tone: .success
+                        title: "Active Session",
+                        systemImage: "timer",
+                        tone: .accent
                     )
 
                     Text(session.name)
@@ -72,11 +80,22 @@ struct ActiveSessionView: View {
 
                 Spacer()
 
-                StatusBadge(
-                    title: session.strictness.shortLabel,
-                    systemImage: session.strictness.systemImage,
-                    tone: .accent
-                )
+                HStack(spacing: StudyLockSpacing.xs) {
+                    if let snapshot {
+                        StatusBadge(
+                            title: "Snapshot: \(snapshot.environmentName)",
+                            systemImage: "camera.aperture",
+                            tone: .neutral
+                        )
+                    }
+
+                    Button {
+                        coordinator.openStudyBrowser()
+                    } label: {
+                        Label("Open Study Browser", systemImage: "globe")
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                }
             }
 
             CardContainer(padding: StudyLockSpacing.xxl) {
@@ -129,47 +148,169 @@ struct ActiveSessionView: View {
                 MetricTileView(
                     title: "Configured Duration",
                     value: DurationFormatting.humanDuration(seconds: session.durationSeconds),
-                    subtitle: session.strictness.title,
+                    subtitle: snapshot?.restrictionPolicy.preset.title ?? session.strictness.title,
                     systemImage: "timer",
                     tone: .neutral
                 )
             }
 
-            CardContainer(padding: StudyLockSpacing.md) {
-                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(StudyLockTheme.primaryAccent)
+            RestrictionStatusCard(
+                summary: coordinator.restrictionEngine.statusSummary,
+                actionTitle: coordinator.canRetryRestrictionCleanup ? "Retry Cleanup" : nil,
+                action: coordinator.canRetryRestrictionCleanup ? {
+                    coordinator.retryPendingRestrictionCleanup()
+                } : nil
+            )
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Phase 2 Session Engine Active")
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Countdown and crash/sleep recovery are active. Restricted browser (Phase 3), Guardian password protection (Phase 4), and App Guard blocking (Phase 5) are not active in this phase.")
+            snapshotRulesSummaryCard
+
+            if !coordinator.restrictionEngine.blockedAppEvents.isEmpty {
+                blockedEventsCard
+            }
+
+            sessionActionsCard
+        }
+        .confirmationDialog(
+            "Cancel Active Study Session?",
+            isPresented: $showingCancelConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Cancel Session & Restore Environment", role: .destructive) {
+                coordinator.cancelActiveSession()
+            }
+            Button("Keep Session Running", role: .cancel) {}
+        } message: {
+            Text("Cancelling ends the session early, records your focused time so far, and deactivates all active StudyLock restrictions.")
+        }
+    }
+
+    private var snapshotRulesSummaryCard: some View {
+        let apps = snapshot?.allowedApplications ?? session.allowedApplications
+        let websites = snapshot?.allowedWebsites ?? session.allowedWebsites
+
+        return CardContainer(padding: StudyLockSpacing.md) {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                HStack {
+                    Text("Immutable Session Snapshot Rules")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    if let snapshot {
+                        Text("Captured \(snapshot.capturedAt.formatted(date: .omitted, time: .shortened))")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                    }
+                }
+
+                HStack(alignment: .top, spacing: StudyLockSpacing.lg) {
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        Text("Allowed Applications (\(apps.count) + StudyLock)")
                             .font(StudyLockTypography.caption)
                             .foregroundStyle(StudyLockTheme.secondaryText)
+
+                        if apps.isEmpty {
+                            Text("StudyLock only")
+                                .font(StudyLockTypography.body)
+                                .foregroundStyle(StudyLockTheme.tertiaryText)
+                        } else {
+                            ForEach(apps) { app in
+                                HStack(spacing: StudyLockSpacing.xs) {
+                                    ApplicationIconView(entry: app, catalog: coordinator.applicationCatalog, size: 18)
+                                    Text(app.displayName)
+                                        .font(StudyLockTypography.bodyMedium)
+                                        .foregroundStyle(StudyLockTheme.primaryText)
+                                }
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Spacer()
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        Text("Allowed Websites (\(websites.count))")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.secondaryText)
 
-                    Button("End Session Early (Dev / Phase 2)") {
-                        showingEarlyExitConfirm = true
+                        if websites.isEmpty {
+                            Text("None (Study Browser blocks all external domains)")
+                                .font(StudyLockTypography.body)
+                                .foregroundStyle(StudyLockTheme.tertiaryText)
+                        } else {
+                            ForEach(websites) { site in
+                                HStack(spacing: StudyLockSpacing.xs) {
+                                    Image(systemName: "globe")
+                                        .foregroundStyle(StudyLockTheme.activeEmerald)
+                                    Text(site.domain)
+                                        .font(StudyLockTypography.monoCode)
+                                        .foregroundStyle(StudyLockTheme.primaryText)
+                                    Text("(\(site.effectiveSubdomainPolicy.badgeTitle))")
+                                        .font(StudyLockTypography.caption)
+                                        .foregroundStyle(StudyLockTheme.tertiaryText)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private var blockedEventsCard: some View {
+        CardContainer(padding: StudyLockSpacing.md) {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                Text("Recent App Guard Actions")
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+
+                ForEach(coordinator.restrictionEngine.blockedAppEvents.prefix(5)) { event in
+                    HStack {
+                        Image(systemName: "hand.raised.fill")
+                            .foregroundStyle(StudyLockTheme.warningAmber)
+                        Text("\(event.action): \(event.displayName)")
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Text(event.bundleIdentifier)
+                            .font(StudyLockTypography.monoCode)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                        Spacer()
+                        Text(event.timestamp.formatted(date: .omitted, time: .standard))
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                    }
+                }
+            }
+        }
+    }
+
+    private var sessionActionsCard: some View {
+        CardContainer(padding: StudyLockSpacing.md) {
+            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                Image(systemName: "shield.checkered")
+                    .font(.system(size: 16))
+                    .foregroundStyle(StudyLockTheme.primaryAccent)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Session & Environment Lifecycle")
+                        .font(StudyLockTypography.bodyMedium)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Text(
+                        allowsEarlyCancellation
+                            ? "Restrictions automatically deactivate and restore your environment when the timer finishes or if you cancel the session."
+                            : "The selected restriction policy disables early cancellation in this view until the session timer completes."
+                    )
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                }
+
+                Spacer()
+
+                if allowsEarlyCancellation {
+                    Button("Cancel Session") {
+                        showingCancelConfirm = true
                     }
                     .buttonStyle(DestructiveActionButtonStyle())
                 }
             }
-        }
-        .confirmationDialog(
-            "End Session Early (Phase 2 Dev Action)?",
-            isPresented: $showingEarlyExitConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("End Session Early", role: .destructive) {
-                coordinator.endSessionEarlyInDevelopment()
-            }
-            Button("Keep Session Running", role: .cancel) {}
-        } message: {
-            Text("This is an unprotected Phase 2 development action. Guardian password enforcement is implemented in Phase 4.")
         }
     }
 }

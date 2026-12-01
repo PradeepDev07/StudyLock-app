@@ -35,6 +35,22 @@ struct DashboardView: View {
 
             metricsRow
 
+            RestrictionStatusCard(
+                summary: coordinator.restrictionEngine.statusSummary(
+                    for: coordinator.isSessionLocked
+                        ? coordinator.sessionEngine.activeEnvironmentSnapshot?.restrictionPolicy
+                        : coordinator.activeOrSelectedEnvironment?.restrictionPolicy
+                ),
+                actionTitle: coordinator.canRetryRestrictionCleanup
+                    ? "Retry Cleanup"
+                    : (coordinator.restrictionEngine.authorizationManager.appGuardAuthorization != .authorized ? "Manage Permissions" : nil),
+                action: coordinator.canRetryRestrictionCleanup
+                    ? { coordinator.retryPendingRestrictionCleanup() }
+                    : (coordinator.restrictionEngine.authorizationManager.appGuardAuthorization != .authorized ? { coordinator.selectedSection = .settings } : nil)
+            )
+
+            environmentsSection
+
             presetsSection
 
             recentSessionsSection
@@ -46,11 +62,20 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
                 HStack(alignment: .center, spacing: StudyLockSpacing.md) {
                     VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                        StatusBadge(
-                            title: "Active Session Running",
-                            systemImage: "lock.fill",
-                            tone: .success
-                        )
+                        HStack(spacing: StudyLockSpacing.xs) {
+                            StatusBadge(
+                                title: "Active Session Running",
+                                systemImage: "timer",
+                                tone: .accent
+                            )
+                            if let envSnap = coordinator.sessionEngine.activeEnvironmentSnapshot {
+                                StatusBadge(
+                                    title: envSnap.environmentName,
+                                    systemImage: "square.stack.3d.up",
+                                    tone: .neutral
+                                )
+                            }
+                        }
 
                         Text(session.name)
                             .font(StudyLockTypography.sectionTitle)
@@ -79,9 +104,16 @@ struct DashboardView: View {
                     }
 
                     Button {
+                        coordinator.openStudyBrowser()
+                    } label: {
+                        Label("Browser", systemImage: "globe")
+                    }
+                    .buttonStyle(SecondaryActionButtonStyle())
+
+                    Button {
                         coordinator.selectedSection = .activeSession
                     } label: {
-                        Label("Resume Active Session", systemImage: "arrow.right.circle.fill")
+                        Label("View Session", systemImage: "arrow.right.circle.fill")
                     }
                     .buttonStyle(PrimaryActionButtonStyle(tint: StudyLockTheme.activeEmerald))
                 }
@@ -100,7 +132,7 @@ struct DashboardView: View {
                     .font(StudyLockTypography.pageTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
-                Text("Plan focused study sessions and inspect restriction readiness.")
+                Text("Configure study environments, inspect supported restrictions, and run focused sessions.")
                     .font(StudyLockTypography.body)
                     .foregroundStyle(StudyLockTheme.secondaryText)
             }
@@ -138,18 +170,87 @@ struct DashboardView: View {
             MetricTileView(
                 title: "Session Status",
                 value: coordinator.currentState.displayTitle,
-                subtitle: coordinator.isSessionLocked ? "Configuration locked" : "Configuration editable",
+                subtitle: coordinator.isSessionLocked ? "Snapshot locked" : "Configuration editable",
                 systemImage: coordinator.isSessionLocked ? "lock.fill" : "lock.open.fill",
                 tone: coordinator.isSessionLocked ? .success : .neutral
             )
 
             MetricTileView(
-                title: "Saved Presets",
-                value: "\(presets.count)",
-                subtitle: "Ready to configure",
-                systemImage: "slider.horizontal.3",
+                title: "Environments",
+                value: "\(coordinator.environments.count)",
+                subtitle: coordinator.activeOrSelectedEnvironment?.name ?? "None configured",
+                systemImage: "square.stack.3d.up",
                 tone: .accent
             )
+        }
+    }
+
+    private var environmentsSection: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+            HStack {
+                Text("Study Environments")
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                Spacer()
+                Button("Manage Environments") {
+                    coordinator.selectedSection = .environments
+                }
+                .buttonStyle(.plain)
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.primaryAccent)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: StudyLockSpacing.md), GridItem(.flexible(), spacing: StudyLockSpacing.md)], spacing: StudyLockSpacing.md) {
+                ForEach(coordinator.environments.prefix(4)) { env in
+                    CardContainer(padding: StudyLockSpacing.md) {
+                        VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+                                    HStack(spacing: StudyLockSpacing.xs) {
+                                        Text(env.name)
+                                            .font(StudyLockTypography.cardTitle)
+                                            .foregroundStyle(StudyLockTheme.primaryText)
+                                        if env.isDefault {
+                                            StatusBadge(title: "Default", systemImage: "star.fill", tone: .accent)
+                                        }
+                                    }
+                                    if !env.summary.isEmpty {
+                                        Text(env.summary)
+                                            .font(StudyLockTypography.caption)
+                                            .foregroundStyle(StudyLockTheme.secondaryText)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                            }
+
+                            HStack(spacing: StudyLockSpacing.xs) {
+                                StatusBadge(
+                                    title: env.restrictionPolicy.preset.shortLabel,
+                                    systemImage: env.restrictionPolicy.preset.systemImage,
+                                    tone: .neutral
+                                )
+                                StatusBadge(
+                                    title: "\(env.allowedApplications.count) apps",
+                                    systemImage: "app.badge.checkmark",
+                                    tone: .neutral
+                                )
+                                StatusBadge(
+                                    title: "\(env.allowedWebsites.count) sites",
+                                    systemImage: "globe",
+                                    tone: .neutral
+                                )
+                                Spacer()
+                                Button("Start Setup") {
+                                    coordinator.openNewSession(from: env, preferences: preferencesList.first)
+                                }
+                                .buttonStyle(SecondaryActionButtonStyle())
+                                .disabled(!coordinator.currentState.isConfigurationEditable)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -213,7 +314,7 @@ struct DashboardView: View {
                                 Spacer()
 
                                 Button("Use") {
-                                    coordinator.openNewSession(from: preset)
+                                    coordinator.openNewSession(from: preset, preferences: preferencesList.first)
                                 }
                                 .buttonStyle(SecondaryActionButtonStyle())
                                 .disabled(!coordinator.currentState.isConfigurationEditable)
@@ -246,7 +347,7 @@ struct DashboardView: View {
                 if sessions.isEmpty {
                     EmptyStateView(
                         title: "No Study Sessions Yet",
-                        message: "Configure a new session or pick a preset above to begin tracking focused study time.",
+                        message: "Configure a new session or pick an environment above to begin tracking focused study time.",
                         systemImage: "clock.badge.checkmark",
                         actionTitle: coordinator.isSessionLocked ? nil : "Configure Session",
                         action: coordinator.isSessionLocked ? nil : { coordinator.openNewSession(preferences: preferencesList.first) }

@@ -26,34 +26,30 @@
 - [ ] Deferred beyond Phase 2: Scheduled future start execution (marked `Coming Later` in `SessionSetupView`)
 - [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`): live GUI, force-quit recovery, and hardware sleep/wake cycles
 
-## Phase 3 — Built-in Restricted Browser (`WKWebView`)
-- [ ] Implement `DomainRuleMatcher` (strict URL normalization, IDN/punycode handling, optional subdomain matching)
-- [ ] Implement `BrowserPolicyEngine` + `WKNavigationDelegate` + `WKUIDelegate` (navigation, server redirects, popups, blocked schemes)
-- [ ] Implement custom Blocked Navigation Page & read-only session integration
-- [ ] Add bypass-prevention unit tests + verify CI build
+## Phase 3 — Study Environment & Controlled Browser (Implemented & Pending CI Verification)
+- [x] Implement `StudyEnvironmentConfiguration`, `StudyEnvironmentRepository`, starter seeding, and full CRUD/validation
+- [x] Implement `ApplicationCatalogService` (installed app discovery, `NSOpenPanel` picker, LaunchServices relocation/missing checks, duplicate/self guards)
+- [x] Implement `WebsiteNormalization` (IDN/Punycode, IP classification, userinfo/scheme checks) & `WebsiteAllowlistMatcher` (DNS label-boundary matching)
+- [x] Implement controlled `WKWebView` browser (`StudyBrowserNavigationPolicy`, `StudyBrowserViewModel`, `StudyBrowserView`) with redirect, subframe, popup, scheme, and blocked-screen handling
+- [x] Implement versioned immutable `EnvironmentSnapshot` & `ActiveSessionSnapshotStore` v2 migration
+- [x] Add comprehensive environment, website matching, snapshot, and browser unit tests
 
-## Phase 4 — Guardian Authorization & Security
-- [ ] Implement `PasswordHasher` (PBKDF2-HMAC-SHA256, random salt, constant-time compare)
-- [ ] Implement `KeychainStore` (Legacy macOS Keychain compatible with ad-hoc/self-signed builds)
-- [ ] Implement `LockIntegritySigner` (HMAC-SHA256 protection for active lock snapshot & lockout state)
-- [ ] Implement `RateLimiter` (exponential backoff persisted across restarts)
-- [ ] Implement Guardian Setup (password + one-time 24-char Recovery Key), Guardian Unlock screen, Emergency Recovery flow, and `applicationShouldTerminate` quit interception
-- [ ] Add security unit tests + verify CI build
+## Phase 4 — Restriction Capability, Authorization & Session Integration (Implemented & Pending CI Verification)
+- [x] Research official Apple API availability (`Documentation/MACOS_API_RESEARCH.md`)
+- [x] Implement `RestrictionCapabilityInspector` (truthful `.supported`, `.unsupported`, `.requiresAuthorization`, `.requiresEntitlement` reporting)
+- [x] Implement `RestrictionAuthorizationManager` (explicit App Guard consent, denial/revocation/retry, persisted state)
+- [x] Implement `RestrictionPolicy` (`Strict Study`, `Balanced Study`, `Browser-Focused Study`, `Custom`)
+- [x] Implement `RestrictionStateMachine`, `RestrictionRecoveryStore`, `BrowserRestrictionProvider`, `MacOSAppRestrictionProvider`, and `RestrictionEngine`
+- [x] Integrate `RestrictionEngine` transactionally with `SessionEngine` (start/rollback, completion, cancellation, expiration, crash recovery, lifecycle events)
+- [x] Implement truthful `RestrictionStatusCard`, `StudyEnvironmentsView`, updated `SessionSetupView`, `ActiveSessionView`, `DashboardView`, and `SettingsView`
+- [x] Add restriction state machine, capability, authorization, provider, and session-integration unit tests
+- [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 
-## Phase 5 — Application Restriction & Lockdown
-- [ ] Implement `InstalledAppCatalog` (discovering apps from `/Applications`, `~/Applications`, `/System/Applications`)
-- [ ] Implement `AppRestrictionCoordinator` (unsandboxed `NSWorkspace` monitoring, protected OS safe-list, blocking unapproved apps & browsers including `Comet`)
-- [ ] Implement `FocusPresentationController` (Single-App Kiosk `PresentationOptions`)
-- [ ] Implement `WatchdogService` (`~/Library/LaunchAgents` `PathState` `KeepAlive` while locked) & Accessibility readiness UI
-- [ ] Add restriction unit tests + verify CI build
+## Phase 5 — Future Hardening & Optional Guardian Exit Protection
+- [ ] Guardian password + 24-character Recovery Key (`CommonCrypto` PBKDF2-HMAC-SHA256 + Legacy Keychain + exponential backoff)
+- [ ] Optional `LaunchAgent` watchdog (`PathState` `KeepAlive`) during locked sessions
+- [ ] Sleep/wake soak testing & hardware verification on MacBook Air M1 (`macOS 26.6.2`)
 
-## Phase 6 — Hardening & Hardware Verification
-- [ ] Sleep/wake soak testing (1-minute idle sleep cycles) & 5 AM shutdown/reboot simulation
-- [ ] Forward clock jump tampering tests & lock snapshot tamper detection tests
-- [ ] Guardian brute-force persistence & browser redirect matrix verification
-- [ ] Full manual verification checklist on MacBook Air M1 (macOS 26.6.2)
-
-## Phase 7 — Cloud Release & Polishing
+## Phase 6 — Release Packaging & Signing
 - [ ] Add GitHub Release packaging workflow (`v*` tags -> `StudyLock-arm64.zip` + SHA-256)
 - [ ] Add optional self-signed `.p12` CI signing workflow configuration via GitHub Secrets
-- [ ] Finalize documentation & release guide

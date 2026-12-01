@@ -113,6 +113,16 @@ final class SystemLifecycleMonitor {
             }
         }
 
+        let didResignActive = appNotificationCenter.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Self.dispatchToMainActor { [weak self] in
+                self?.engine?.handleAppWillResignActive()
+            }
+        }
+
         let willTerminate = appNotificationCenter.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -127,7 +137,7 @@ final class SystemLifecycleMonitor {
             workspaceCenter: workspaceNotificationCenter,
             appCenter: appNotificationCenter,
             workspace: [willSleep, didWake],
-            app: [didBecomeActive, willTerminate]
+            app: [didBecomeActive, didResignActive, willTerminate]
         )
     }
 }

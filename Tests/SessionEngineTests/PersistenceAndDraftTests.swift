@@ -114,14 +114,21 @@ final class PersistenceAndDraftTests: XCTestCase {
 
         let presets = try context.fetch(FetchDescriptor<SessionPreset>())
         let preferences = try context.fetch(FetchDescriptor<AppPreferences>())
+        let environments = try context.fetch(FetchDescriptor<StudyEnvironmentEntity>())
 
         XCTAssertEqual(preferences.count, 1)
         XCTAssertEqual(presets.count, 4)
+        XCTAssertEqual(environments.count, 3)
 
         let presetNames = Set(presets.map(\.name))
         XCTAssertEqual(
             presetNames,
             ["Backend Development", "DSA Practice", "Exam Preparation", "Deep Work"]
+        )
+        let environmentNames = Set(environments.map(\.name))
+        XCTAssertEqual(
+            environmentNames,
+            ["Programming Study", "Mathematics Study", "Browser-Focused Reading"]
         )
     }
 

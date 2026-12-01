@@ -57,6 +57,7 @@ enum SessionEndReason: String, Codable, Sendable {
     case completedNormally
     case guardianUnlocked
     case cancelledBeforeStart
+    case cancelledByUser
     case recoveredExpired
     case endedEarlyInDevelopment
 
@@ -65,6 +66,7 @@ enum SessionEndReason: String, Codable, Sendable {
         case .completedNormally: "Completed"
         case .guardianUnlocked: "Guardian Unlocked"
         case .cancelledBeforeStart: "Cancelled"
+        case .cancelledByUser: "Cancelled by User"
         case .recoveredExpired: "Completed (Recovered)"
         case .endedEarlyInDevelopment: "Ended Early (Dev)"
         }

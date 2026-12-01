@@ -37,7 +37,7 @@ struct DashboardMetrics: Equatable, Sendable {
             switch session.endReason {
             case .completedNormally, .recoveredExpired, .none:
                 true
-            case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart:
+            case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart, .cancelledByUser:
                 false
             }
         }
@@ -51,7 +51,7 @@ struct DashboardMetrics: Equatable, Sendable {
             switch session.endReason {
             case .completedNormally, .recoveredExpired, .none:
                 true
-            case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart:
+            case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart, .cancelledByUser:
                 false
             }
         }
@@ -85,6 +85,7 @@ final class SessionEngine {
 
     private(set) var stateMachine = SessionStateMachine(initialState: .idle)
     private(set) var activeSession: StudySessionRecord?
+    private(set) var activeEnvironmentSnapshot: EnvironmentSnapshot?
     private(set) var lastCompletedSession: StudySessionRecord?
     private(set) var remainingSeconds: TimeInterval = 0
     private(set) var progress: Double = 0
@@ -99,6 +100,7 @@ final class SessionEngine {
     private let clockMonitor: SessionClockMonitor
     private let tickInterval: Duration
     private let completionRetryCooldownSeconds: TimeInterval
+    private let restrictionEngine: RestrictionEngine?
 
     private var activeStartContinuousSeconds: TimeInterval?
     private var activeBootSessionID: String?
@@ -118,7 +120,8 @@ final class SessionEngine {
         clock: any ClockSource = SystemClockSource(),
         clockMonitor: SessionClockMonitor = SessionClockMonitor(),
         tickInterval: Duration = .seconds(1),
-        completionRetryCooldownSeconds: TimeInterval = 15
+        completionRetryCooldownSeconds: TimeInterval = 15,
+        restrictionEngine: RestrictionEngine? = nil
     ) {
         self.persistenceService = persistenceService
         self.snapshotStore = snapshotStore
@@ -126,6 +129,7 @@ final class SessionEngine {
         self.clockMonitor = clockMonitor
         self.tickInterval = tickInterval
         self.completionRetryCooldownSeconds = max(0, completionRetryCooldownSeconds)
+        self.restrictionEngine = restrictionEngine
     }
 
     func clearLastError() {
@@ -208,12 +212,29 @@ final class SessionEngine {
         }
 
         let startedAt = clock.now
+        restrictionEngine?.refreshCapabilities()
+        let capabilitySnapshot = restrictionEngine?.capabilityDescriptors ?? RestrictionCapabilityInspector.inspect(appGuardAuthorization: .notDetermined)
+        let envSnapshot = EnvironmentSnapshot.capture(
+            from: draft,
+            capabilities: capabilitySnapshot,
+            at: startedAt
+        )
+        let envSnapshotData: Data
+        do {
+            envSnapshotData = try envSnapshot.encodeJSON()
+        } catch {
+            let mapped = SessionEngineError.invalidConfiguration([error.localizedDescription])
+            lastError = mapped
+            throw mapped
+        }
+
         let record: StudySessionRecord
         do {
             record = try StudySessionRecord.create(
                 from: draft,
                 durationSecondsOverride: durationSecondsOverride,
                 state: .activeLocked,
+                environmentSnapshotData: envSnapshotData,
                 now: startedAt
             )
         } catch let validationError as SessionRecordValidationError {
@@ -230,6 +251,22 @@ final class SessionEngine {
             throw mapped
         }
 
+        if let restrictionEngine {
+            let outcome = restrictionEngine.activateRestrictions(for: envSnapshot, sessionID: record.sessionID)
+            switch outcome {
+            case .activated:
+                break
+            case let .awaitingAuthorization(reason):
+                let mapped = SessionEngineError.restrictionAuthorizationRequired(reason)
+                lastError = mapped
+                throw mapped
+            case let .failed(err):
+                let mapped = SessionEngineError.restrictionActivationFailed(err.localizedDescription)
+                lastError = mapped
+                throw mapped
+            }
+        }
+
         let plannedEndAt = startedAt.addingTimeInterval(record.durationSeconds)
         let startedContinuous = clock.continuousUptimeSeconds
         let bootID = clock.bootSessionID
@@ -241,6 +278,13 @@ final class SessionEngine {
             try persistenceService.insert(record)
             try persistenceService.save()
         } catch {
+            if let restrictionEngine {
+                do {
+                    try restrictionEngine.deactivateRestrictions(reason: .activationRollback)
+                } catch let rollbackError {
+                    Self.logger.error("Failed rolling back restrictions after persistence error: \(rollbackError.localizedDescription, privacy: .public)")
+                }
+            }
             var cleanupDetail = ""
             do {
                 try persistenceService.delete(record)
@@ -265,12 +309,20 @@ final class SessionEngine {
             plannedEndAt: plannedEndAt,
             lastPersistedAt: startedAt,
             startedContinuousSeconds: startedContinuous,
-            bootSessionID: bootID
+            bootSessionID: bootID,
+            environmentSnapshot: envSnapshot
         )
 
         do {
             try snapshotStore.save(snapshot)
         } catch {
+            if let restrictionEngine {
+                do {
+                    try restrictionEngine.deactivateRestrictions(reason: .activationRollback)
+                } catch let rollbackError {
+                    Self.logger.error("Failed rolling back restrictions after snapshot error: \(rollbackError.localizedDescription, privacy: .public)")
+                }
+            }
             do {
                 try persistenceService.delete(record)
                 try persistenceService.save()
@@ -296,6 +348,7 @@ final class SessionEngine {
         }
 
         activeSession = record
+        activeEnvironmentSnapshot = envSnapshot
         lastCompletedSession = nil
         activeStartContinuousSeconds = startedContinuous
         activeBootSessionID = bootID
@@ -347,6 +400,30 @@ final class SessionEngine {
     }
 
     @discardableResult
+    func cancelActiveSession() throws -> StudySessionRecord? {
+        guard activeSession != nil else {
+            return nil
+        }
+        if let policy = activeEnvironmentSnapshot?.restrictionPolicy, !policy.allowEarlyCancellation {
+            let err = SessionEngineError.invalidStateTransition(
+                "The active restriction policy does not permit early cancellation."
+            )
+            lastError = err
+            throw err
+        }
+        return try completeActiveSession(reason: .cancelledByUser)
+    }
+
+    func retryPendingRestrictionCleanup() throws {
+        guard let restrictionEngine else { return }
+        try restrictionEngine.deactivateRestrictions(reason: .recoveryCleanup)
+        if case .restrictionDeactivationFailed = lastError {
+            lastError = nil
+        }
+        recoveryNotice = nil
+    }
+
+    @discardableResult
     func completeActiveSession(reason: SessionEndReason = .completedNormally) throws -> StudySessionRecord? {
         guard let session = activeSession else {
             return nil
@@ -354,13 +431,25 @@ final class SessionEngine {
 
         if session.endedAt != nil && session.state == .unlocked {
             clockMonitor.stop()
+            var cleanupWarnings: [String] = []
             do {
                 try snapshotStore.clear()
             } catch {
                 Self.logger.error("Failed to clear snapshot during idempotent completion: \(error.localizedDescription, privacy: .public)")
-                recoveryNotice = "Session was already completed, but snapshot cleanup failed: \(error.localizedDescription)"
+                cleanupWarnings.append("Snapshot cleanup failed: \(error.localizedDescription)")
+            }
+            if let restrictionEngine {
+                do {
+                    try restrictionEngine.deactivateRestrictions(reason: deactivationReason(for: reason))
+                } catch {
+                    cleanupWarnings.append("Restriction cleanup failed: \(error.localizedDescription)")
+                }
+            }
+            if !cleanupWarnings.isEmpty {
+                recoveryNotice = "Session was already completed, but cleanup hit issues: \(cleanupWarnings.joined(separator: " "))"
             }
             activeSession = nil
+            activeEnvironmentSnapshot = nil
             nextAutoCompletionRetryAt = nil
             return session
         }
@@ -392,7 +481,7 @@ final class SessionEngine {
         switch reason {
         case .completedNormally, .recoveredExpired:
             completionTime = evaluation.isExpired ? plannedEndAt : min(max(startedAt, clock.now), plannedEndAt)
-        case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart:
+        case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart, .cancelledByUser:
             completionTime = max(startedAt, clock.now)
         }
 
@@ -420,16 +509,28 @@ final class SessionEngine {
             throw mapped
         }
 
+        var postCompletionErrors: [String] = []
         do {
             try snapshotStore.clear()
         } catch {
             Self.logger.error("Snapshot cleanup failed after completion: \(error.localizedDescription, privacy: .public)")
-            recoveryNotice = "Session completed, but snapshot cleanup failed: \(error.localizedDescription)"
+            postCompletionErrors.append("Snapshot cleanup failed: \(error.localizedDescription)")
+        }
+
+        var restrictionDeactivationError: SessionEngineError?
+        if let restrictionEngine {
+            do {
+                try restrictionEngine.deactivateRestrictions(reason: deactivationReason(for: reason))
+            } catch {
+                Self.logger.error("Restriction deactivation failed after completion: \(error.localizedDescription, privacy: .public)")
+                postCompletionErrors.append("Restriction cleanup failed: \(error.localizedDescription)")
+                restrictionDeactivationError = .restrictionDeactivationFailed(error.localizedDescription)
+            }
         }
 
         do {
-            if reason == .endedEarlyInDevelopment || reason == .guardianUnlocked {
-                _ = try stateMachine.transition(to: .guardianAuth, reason: "Development early exit", at: clock.now)
+            if reason == .endedEarlyInDevelopment || reason == .guardianUnlocked || reason == .cancelledByUser {
+                _ = try stateMachine.transition(to: .guardianAuth, reason: reason.displayTitle, at: clock.now)
                 _ = try stateMachine.transition(
                     to: .unlocked,
                     reason: reason.displayTitle,
@@ -447,16 +548,28 @@ final class SessionEngine {
             stateMachine = SessionStateMachine(initialState: .unlocked)
         }
 
-        lastError = nil
+        lastError = restrictionDeactivationError
+        if !postCompletionErrors.isEmpty {
+            recoveryNotice = "Session completed, but \(postCompletionErrors.joined(separator: " "))"
+        }
         nextAutoCompletionRetryAt = nil
         lastCompletedSession = session
         activeSession = nil
+        activeEnvironmentSnapshot = nil
         activeStartContinuousSeconds = nil
         activeBootSessionID = nil
         remainingSeconds = 0
         progress = reason == .completedNormally || reason == .recoveredExpired ? 1.0 : session.actualFocusedSeconds(asOf: completionTime) / max(1, session.durationSeconds)
         onSessionCompleted?(session)
         return session
+    }
+
+    private func deactivationReason(for endReason: SessionEndReason) -> RestrictionDeactivationReason {
+        switch endReason {
+        case .completedNormally: .sessionCompleted
+        case .recoveredExpired: .sessionExpired
+        case .cancelledBeforeStart, .cancelledByUser, .endedEarlyInDevelopment, .guardianUnlocked: .sessionCancelled
+        }
     }
 
     @discardableResult
@@ -505,9 +618,11 @@ final class SessionEngine {
                 return .failed(mapped)
             }
             activeSession = nil
+            activeEnvironmentSnapshot = nil
             stateMachine = SessionStateMachine(initialState: .idle)
             remainingSeconds = 0
             progress = 0
+            restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
             recoveryNotice = "Recovered safely from corrupted session snapshot (\(reason)).\(clearFailureNote ?? "")"
             return .recoveredFromInvalidSnapshot(reason: reason)
 
@@ -525,9 +640,11 @@ final class SessionEngine {
                         return restoreOrExpireRecord(invalidRecord, continuousSeconds: nil, bootSessionID: nil, extraNotice: nil)
                     }
                     activeSession = nil
+                    activeEnvironmentSnapshot = nil
                     if stateMachine.currentState.isLocked {
                         stateMachine = SessionStateMachine(initialState: .idle)
                     }
+                    restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
                     return .none
                 }
                 try reconcileDuplicateActiveRecords(keeping: record.sessionID, among: persistedActive)
@@ -552,6 +669,11 @@ final class SessionEngine {
 
     func handleAppDidBecomeActive() {
         recalculate(reason: "Application did become active", isPeriodicTick: false)
+        restrictionEngine?.handleAppDidBecomeActive()
+    }
+
+    func handleAppWillResignActive() {
+        restrictionEngine?.handleAppWillResignActive()
     }
 
     func handleAppWillTerminate() {
@@ -580,7 +702,9 @@ final class SessionEngine {
                     }
                     try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
                     activeSession = nil
+                    activeEnvironmentSnapshot = nil
                     stateMachine = SessionStateMachine(initialState: .idle)
+                    restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
                     if let clearFailureMessage {
                         recoveryNotice = clearFailureMessage
                         lastError = .snapshotFailed(clearFailureMessage)
@@ -601,31 +725,57 @@ final class SessionEngine {
                     existing.durationSeconds = snapshot.durationSeconds
                     didReconcileFields = true
                 }
+                if existing.environmentSnapshotData == nil, let envSnap = snapshot.environmentSnapshot {
+                    do {
+                        existing.environmentSnapshotData = try envSnap.encodeJSON()
+                        didReconcileFields = true
+                    } catch {
+                        Self.logger.error("Failed encoding snapshot during record field reconciliation: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
                 if didReconcileFields {
                     try persistenceService.save()
                 }
 
+                let resolvedEnvSnapshot = resolveEnvironmentSnapshot(from: existing, fallbackSnapshot: snapshot.environmentSnapshot)
                 try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
                 if isExpired {
                     return expireRecoveredRecord(existing)
                 }
                 return restoreActiveRecord(
                     existing,
+                    environmentSnapshot: resolvedEnvSnapshot,
                     continuousSeconds: snapshot.startedContinuousSeconds,
                     bootSessionID: snapshot.bootSessionID,
                     notice: nil
                 )
             } else {
                 // Crash recovery: reconstruct missing SwiftData record from validated snapshot.
+                let encodedEnvData: Data?
+                if let envSnap = snapshot.environmentSnapshot {
+                    do {
+                        encodedEnvData = try envSnap.encodeJSON()
+                    } catch {
+                        Self.logger.error("Failed encoding environment snapshot during crash record reconstruction: \(error.localizedDescription, privacy: .public)")
+                        encodedEnvData = nil
+                    }
+                } else {
+                    encodedEnvData = nil
+                }
+
                 let reconstructed = StudySessionRecord(
                     sessionID: snapshot.sessionID,
                     name: snapshot.name,
                     goal: snapshot.goal,
+                    environmentID: snapshot.environmentSnapshot?.environmentID,
                     durationSeconds: snapshot.durationSeconds,
                     strictness: snapshot.strictness,
                     state: .activeLocked,
                     startedAt: snapshot.startedAt,
                     scheduledEndAt: snapshot.plannedEndAt,
+                    allowedApplications: snapshot.environmentSnapshot?.allowedApplications ?? [],
+                    allowedWebsites: snapshot.environmentSnapshot?.allowedWebsites ?? [],
+                    environmentSnapshotData: encodedEnvData,
                     createdAt: snapshot.startedAt
                 )
                 try persistenceService.insert(reconstructed)
@@ -637,6 +787,7 @@ final class SessionEngine {
                 }
                 return restoreActiveRecord(
                     reconstructed,
+                    environmentSnapshot: snapshot.environmentSnapshot,
                     continuousSeconds: snapshot.startedContinuousSeconds,
                     bootSessionID: snapshot.bootSessionID,
                     notice: "Restored active session from recovery snapshot."
@@ -698,6 +849,7 @@ final class SessionEngine {
 
         let anchoredContinuousSeconds = continuousSeconds ?? clock.continuousUptimeSeconds.map { $0 - eval.elapsedSeconds }
         let anchoredBootID = bootSessionID ?? clock.bootSessionID
+        let resolvedEnvSnapshot = resolveEnvironmentSnapshot(from: record, fallbackSnapshot: nil)
 
         let snapshot = ActiveSessionSnapshot(
             sessionID: record.sessionID,
@@ -710,7 +862,8 @@ final class SessionEngine {
             plannedEndAt: plannedEnd,
             lastPersistedAt: clock.now,
             startedContinuousSeconds: anchoredContinuousSeconds,
-            bootSessionID: anchoredBootID
+            bootSessionID: anchoredBootID,
+            environmentSnapshot: resolvedEnvSnapshot
         )
         var snapshotWarning: String?
         do {
@@ -723,6 +876,7 @@ final class SessionEngine {
         let combinedNotice = [extraNotice, snapshotWarning].compactMap { $0 }.joined(separator: " ")
         return restoreActiveRecord(
             record,
+            environmentSnapshot: resolvedEnvSnapshot,
             continuousSeconds: snapshot.startedContinuousSeconds,
             bootSessionID: snapshot.bootSessionID,
             notice: combinedNotice.isEmpty ? nil : combinedNotice
@@ -731,12 +885,14 @@ final class SessionEngine {
 
     private func restoreActiveRecord(
         _ record: StudySessionRecord,
+        environmentSnapshot: EnvironmentSnapshot?,
         continuousSeconds: TimeInterval?,
         bootSessionID: String?,
         notice: String?
     ) -> SessionRecoveryOutcome {
         record.state = .activeLocked
         activeSession = record
+        activeEnvironmentSnapshot = environmentSnapshot
         lastCompletedSession = nil
         activeStartContinuousSeconds = continuousSeconds
         activeBootSessionID = bootSessionID
@@ -747,6 +903,11 @@ final class SessionEngine {
         if eval.isExpired {
             return expireRecoveredRecord(record)
         }
+        restrictionEngine?.reconcileOnLaunch(
+            hasActiveSession: true,
+            activeSessionID: record.sessionID,
+            recoveredSnapshot: environmentSnapshot
+        )
         startClock()
         return .restoredActive(sessionID: record.sessionID)
     }
@@ -758,6 +919,7 @@ final class SessionEngine {
         updateTimingMetrics(for: record)
         do {
             _ = try completeActiveSession(reason: .recoveredExpired)
+            restrictionEngine?.reconcileOnLaunch(hasActiveSession: false, activeSessionID: nil, recoveredSnapshot: nil)
             recoveryNotice = "Session '\(record.name)' finished while StudyLock was closed and has been marked completed."
             return .completedExpired(sessionID: record.sessionID)
         } catch let engineError as SessionEngineError {
@@ -768,6 +930,23 @@ final class SessionEngine {
             lastError = mapped
             return .failed(mapped)
         }
+    }
+
+    private func resolveEnvironmentSnapshot(
+        from record: StudySessionRecord,
+        fallbackSnapshot: EnvironmentSnapshot?
+    ) -> EnvironmentSnapshot? {
+        if let fallbackSnapshot {
+            return fallbackSnapshot
+        }
+        if let data = record.environmentSnapshotData {
+            do {
+                return try EnvironmentSnapshot.decodeJSON(data)
+            } catch {
+                Self.logger.error("Failed decoding persisted EnvironmentSnapshot on session record \(record.sessionID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return nil
     }
 
     private func selectNewestValidRecord(from records: [StudySessionRecord]) -> StudySessionRecord? {
@@ -821,7 +1000,8 @@ final class SessionEngine {
             plannedEndAt: plannedEnd,
             lastPersistedAt: clock.now,
             startedContinuousSeconds: activeStartContinuousSeconds,
-            bootSessionID: activeBootSessionID
+            bootSessionID: activeBootSessionID,
+            environmentSnapshot: activeEnvironmentSnapshot
         )
         do {
             try snapshotStore.save(snapshot)

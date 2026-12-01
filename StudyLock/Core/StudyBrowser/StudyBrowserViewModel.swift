@@ -1,0 +1,440 @@
+import Foundation
+import Observation
+import os
+import WebKit
+
+struct BlockedNavigationState: Equatable, Sendable {
+    let blockedURLString: String
+    let reason: WebsiteBlockReason
+    let environmentName: String
+    let timestamp: Date
+
+    var headline: String {
+        switch reason {
+        case .unsupportedScheme:
+            "Unsupported URL Scheme Blocked"
+        case .ipAddressBlocked:
+            "Direct IP Navigation Blocked"
+        case .emptyAllowlist:
+            "No Allowed Websites Configured"
+        case .hostNotAllowlisted, .invalidURL:
+            "Website Blocked by Study Environment"
+        }
+    }
+
+    var explanation: String {
+        "\(reason.userMessage) StudyLock's built-in browser enforces allowlist rules only inside StudyLock and does not control external browsers."
+    }
+}
+
+@MainActor
+@Observable
+final class StudyBrowserViewModel {
+    private static let logger = Logger(subsystem: "com.studylock.app", category: "StudyBrowserViewModel")
+
+    var addressBarText: String = ""
+    private(set) var currentURL: URL?
+    private(set) var pageTitle: String = ""
+    private(set) var isLoading: Bool = false
+    private(set) var estimatedProgress: Double = 0
+    private(set) var canGoBack: Bool = false
+    private(set) var canGoForward: Bool = false
+    private(set) var blockedState: BlockedNavigationState?
+    private(set) var navigationErrorMessage: String?
+    private(set) var blockedSubframeCount: Int = 0
+    private(set) var lastEvaluatedDecision: BrowserNavigationDecision?
+
+    private(set) var allowedWebsites: [AllowedWebsiteEntry] = []
+    private(set) var browserSettings: BrowserSettings = BrowserSettings()
+    private(set) var isEnforcingAllowlist: Bool = true
+    private(set) var activeScopeName: String = "Default Study Environment"
+    private(set) var isSessionSnapshotLocked: Bool = false
+
+    private weak var webView: WKWebView?
+    private var delegateBridge: WebViewDelegateBridge?
+    private var kvoObservations: [NSKeyValueObservation] = []
+
+    init() {
+        self.delegateBridge = WebViewDelegateBridge(owner: self)
+    }
+
+    func attach(webView: WKWebView) {
+        guard self.webView !== webView else { return }
+        self.webView = webView
+        webView.navigationDelegate = delegateBridge
+        webView.uiDelegate = delegateBridge
+        observe(webView: webView)
+    }
+
+    func updateConfiguration(
+        allowedWebsites: [AllowedWebsiteEntry],
+        browserSettings: BrowserSettings,
+        isEnforcingAllowlist: Bool,
+        scopeName: String,
+        isSessionSnapshotLocked: Bool
+    ) {
+        self.allowedWebsites = allowedWebsites
+        self.browserSettings = browserSettings
+        self.isEnforcingAllowlist = isEnforcingAllowlist
+        self.activeScopeName = scopeName
+        self.isSessionSnapshotLocked = isSessionSnapshotLocked
+
+        if isEnforcingAllowlist, let currentURL {
+            let decision = StudyBrowserNavigationPolicy.evaluate(
+                url: currentURL,
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings
+            )
+            if case let .block(reason, blockedString, _) = decision {
+                webView?.stopLoading()
+                self.currentURL = nil
+                blockedState = BlockedNavigationState(
+                    blockedURLString: blockedString,
+                    reason: reason,
+                    environmentName: scopeName,
+                    timestamp: Date()
+                )
+            }
+        }
+    }
+
+    func navigateToAddressBarInput() {
+        navigationErrorMessage = nil
+        switch StudyBrowserNavigationPolicy.parseAddressBarInput(addressBarText) {
+        case let .loadableURL(url):
+            load(url: url)
+        case let .blocked(reason, rawInput):
+            lastEvaluatedDecision = .block(reason: reason, blockedURLString: rawInput, isMainFrame: true)
+            blockedState = BlockedNavigationState(
+                blockedURLString: rawInput,
+                reason: reason,
+                environmentName: activeScopeName,
+                timestamp: Date()
+            )
+        }
+    }
+
+    func openAllowedWebsite(_ entry: AllowedWebsiteEntry) {
+        let domain = entry.domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !domain.isEmpty, let url = URL(string: "https://\(domain)") else { return }
+        load(url: url)
+    }
+
+    func openHomepageOrFirstAllowedSite() {
+        if let homepage = browserSettings.validatedHomepageURL {
+            let decision = StudyBrowserNavigationPolicy.evaluate(
+                url: homepage,
+                isForMainFrame: true,
+                isEnforcingAllowlist: isEnforcingAllowlist,
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings
+            )
+            if decision.isAllowed {
+                load(url: homepage)
+                return
+            }
+        }
+        if let first = allowedWebsites.first {
+            openAllowedWebsite(first)
+        } else {
+            returnToStudy()
+        }
+    }
+
+    func load(url: URL) {
+        navigationErrorMessage = nil
+        let decision = StudyBrowserNavigationPolicy.evaluate(
+            url: url,
+            isForMainFrame: true,
+            isEnforcingAllowlist: isEnforcingAllowlist,
+            allowedWebsites: allowedWebsites,
+            browserSettings: browserSettings
+        )
+        lastEvaluatedDecision = decision
+
+        switch decision {
+        case .allow, .allowInCurrentTab:
+            blockedState = nil
+            addressBarText = url.absoluteString
+            currentURL = url
+            webView?.load(URLRequest(url: url))
+
+        case let .block(reason, blockedString, _):
+            Self.logger.info("Blocked browser navigation to '\(blockedString, privacy: .public)': \(reason.userMessage, privacy: .public)")
+            blockedState = BlockedNavigationState(
+                blockedURLString: blockedString,
+                reason: reason,
+                environmentName: activeScopeName,
+                timestamp: Date()
+            )
+        }
+    }
+
+    func goBack() {
+        blockedState = nil
+        navigationErrorMessage = nil
+        webView?.goBack()
+    }
+
+    func goForward() {
+        blockedState = nil
+        navigationErrorMessage = nil
+        webView?.goForward()
+    }
+
+    func reload() {
+        navigationErrorMessage = nil
+        if blockedState != nil, let currentURL {
+            load(url: currentURL)
+            return
+        }
+        webView?.reload()
+    }
+
+    func stopLoading() {
+        webView?.stopLoading()
+    }
+
+    func returnToStudy() {
+        blockedState = nil
+        navigationErrorMessage = nil
+        if let currentURL {
+            let decision = StudyBrowserNavigationPolicy.evaluate(
+                url: currentURL,
+                isForMainFrame: true,
+                isEnforcingAllowlist: isEnforcingAllowlist,
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings
+            )
+            if decision.isAllowed {
+                addressBarText = currentURL.absoluteString
+                return
+            }
+        }
+        if let homepage = browserSettings.validatedHomepageURL {
+            let decision = StudyBrowserNavigationPolicy.evaluate(
+                url: homepage,
+                isForMainFrame: true,
+                isEnforcingAllowlist: isEnforcingAllowlist,
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings
+            )
+            if decision.isAllowed {
+                load(url: homepage)
+                return
+            }
+        }
+        if let first = allowedWebsites.first {
+            openAllowedWebsite(first)
+        } else {
+            currentURL = nil
+            addressBarText = ""
+        }
+    }
+
+    func resetBrowserState(clearWebsiteData: Bool) {
+        webView?.stopLoading()
+        blockedState = nil
+        navigationErrorMessage = nil
+        blockedSubframeCount = 0
+        currentURL = nil
+        pageTitle = ""
+        addressBarText = ""
+        isLoading = false
+        estimatedProgress = 0
+
+        if clearWebsiteData {
+            let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+            WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) {
+                Self.logger.info("Cleared WKWebsiteDataStore browsing data after session completion.")
+            }
+        }
+    }
+
+    func evaluateNavigationAction(url: URL?, isForMainFrame: Bool, isNewWindowRequest: Bool) -> BrowserNavigationDecision {
+        let decision = StudyBrowserNavigationPolicy.evaluate(
+            url: url,
+            isForMainFrame: isForMainFrame,
+            isNewWindowRequest: isNewWindowRequest,
+            isEnforcingAllowlist: isEnforcingAllowlist,
+            allowedWebsites: allowedWebsites,
+            browserSettings: browserSettings
+        )
+        lastEvaluatedDecision = decision
+
+        switch decision {
+        case .allow, .allowInCurrentTab:
+            if isForMainFrame {
+                blockedState = nil
+                navigationErrorMessage = nil
+            }
+        case let .block(reason, blockedString, mainFrame):
+            if mainFrame {
+                blockedState = BlockedNavigationState(
+                    blockedURLString: blockedString,
+                    reason: reason,
+                    environmentName: activeScopeName,
+                    timestamp: Date()
+                )
+            } else {
+                blockedSubframeCount += 1
+            }
+            Self.logger.info("Policy blocked navigation (\(mainFrame ? "main" : "subframe", privacy: .public)): \(blockedString, privacy: .public)")
+        }
+        return decision
+    }
+
+    fileprivate func handleNavigationFinished(url: URL?) {
+        if let url {
+            currentURL = url
+            addressBarText = url.absoluteString
+        }
+        navigationErrorMessage = nil
+    }
+
+    fileprivate func handleNavigationError(_ error: Error) {
+        let nsError = error as NSError
+        // WebKit fires NSURLErrorCancelled (-999) when our policy delegate cancels a blocked request.
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        // WebKitErrorFrameLoadInterruptedByPolicyChange (102) also fires on policy cancellation.
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+            return
+        }
+        Self.logger.error("WKWebView navigation error: \(error.localizedDescription, privacy: .public)")
+        navigationErrorMessage = error.localizedDescription
+    }
+
+    private func observe(webView: WKWebView) {
+        kvoObservations.forEach { $0.invalidate() }
+        kvoObservations = [
+            webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, change in
+                guard let value = change.newValue else { return }
+                Task { @MainActor [weak self] in
+                    self?.isLoading = value
+                }
+            },
+            webView.observe(\.estimatedProgress, options: [.initial, .new]) { [weak self] _, change in
+                guard let value = change.newValue else { return }
+                Task { @MainActor [weak self] in
+                    self?.estimatedProgress = value
+                }
+            },
+            webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, change in
+                guard let value = change.newValue else { return }
+                Task { @MainActor [weak self] in
+                    self?.canGoBack = value
+                }
+            },
+            webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, change in
+                guard let value = change.newValue else { return }
+                Task { @MainActor [weak self] in
+                    self?.canGoForward = value
+                }
+            },
+            webView.observe(\.title, options: [.initial, .new]) { [weak self] _, change in
+                guard let newTitle = change.newValue else { return }
+                let resolved = newTitle ?? ""
+                Task { @MainActor [weak self] in
+                    self?.pageTitle = resolved
+                }
+            },
+            webView.observe(\.url, options: [.initial, .new]) { [weak self] _, change in
+                guard let newURL = change.newValue, let value = newURL else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.blockedState == nil {
+                        self.currentURL = value
+                        self.addressBarText = value.absoluteString
+                    }
+                }
+            }
+        ]
+    }
+}
+
+@MainActor
+private final class WebViewDelegateBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
+    weak var owner: StudyBrowserViewModel?
+
+    init(owner: StudyBrowserViewModel) {
+        self.owner = owner
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let owner else {
+            decisionHandler(.cancel)
+            return
+        }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let isNewWindow = navigationAction.targetFrame == nil
+        let decision = owner.evaluateNavigationAction(
+            url: navigationAction.request.url,
+            isForMainFrame: isMainFrame,
+            isNewWindowRequest: isNewWindow
+        )
+        switch decision {
+        case .allow:
+            decisionHandler(.allow)
+        case let .allowInCurrentTab(url):
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: url))
+        case .block:
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+    ) {
+        guard let owner else {
+            decisionHandler(.cancel)
+            return
+        }
+        let decision = owner.evaluateNavigationAction(
+            url: navigationResponse.response.url,
+            isForMainFrame: navigationResponse.isForMainFrame,
+            isNewWindowRequest: false
+        )
+        decisionHandler(decision.isAllowed ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        owner?.handleNavigationFinished(url: webView.url)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        owner?.handleNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        owner?.handleNavigationError(error)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let owner else { return nil }
+        let decision = owner.evaluateNavigationAction(
+            url: navigationAction.request.url,
+            isForMainFrame: true,
+            isNewWindowRequest: true
+        )
+        if case let .allowInCurrentTab(url) = decision {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+}

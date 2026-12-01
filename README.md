@@ -2,25 +2,27 @@
 
 **StudyLock** is a personal-use native macOS study lockdown application built with **Swift 6**, **SwiftUI**, **AppKit**, and **SwiftData**. It is designed specifically for **Apple Silicon Macs** (`macOS 15.0+`, `arm64`) and built in the cloud via **GitHub Actions** without requiring Xcode locally.
 
-## Current Capabilities (Phase 2 — Session Functionality & Recovery)
-- **Project & CI Foundation:** `XcodeGen` (`project.yml`) + GitHub Actions `macos-26` CI building, unit-testing (`49/49` passing), ad-hoc signing, and packaging `StudyLock-arm64.zip`.
-- **Session Execution (`SessionEngine`):** Full session start/completion lifecycle with validation, duplicate active session prevention, transactional SwiftData + snapshot rollback, throttled auto-completion error recovery, and `ActiveSessionView` / cross-tab `SessionCompletionView`.
-- **Timestamp & Sleep/Wake Clock (`ClockSource` / `SessionClockMonitor`):** Timestamp-based remaining time and progress backed by `Date`, `mach_continuous_time()`, and `kern.bootuuid`, paired with `SystemLifecycleMonitor` (`NSWorkspace` sleep/wake + `NSApplication` lifecycle notifications).
-- **Crash & Restart Recovery (`ActiveSessionSnapshotStore`):** Versioned atomic `active_session.json` snapshot store + SwiftData reconciliation for app restarts, crashes, expired-while-closed completion, corrupted/unsupported snapshots, and duplicate active record cleanup.
-- **Dashboard, History, Presets & Dev Mode:** Live `DashboardMetrics` (no mock stats), deduplicated `HistoryView`, custom `SessionPreset` CRUD, and `DEV / TESTING ONLY` 10s/30s/60s test sessions.
+## Current Capabilities (Phase 3 & 4 — Study Environment, Controlled Browser & Restriction Engine)
+- **Project & CI Foundation:** `XcodeGen` (`project.yml`) + GitHub Actions `macos-26` CI building, unit-testing, ad-hoc signing, and packaging `StudyLock-arm64.zip`.
+- **Study Environments (`StudyEnvironmentRepository`):** Full CRUD, default environment management, native `NSOpenPanel` + installed macOS app discovery/relocation validation, strict Punycode/DNS-boundary website allowlists, and immutable start-time `EnvironmentSnapshot`s.
+- **Controlled Study Browser (`WKWebView`):** Native browser enforcing HTTP/HTTPS-only navigation, server redirects, subframes, `target="_blank"` popups, and blocked navigation pages strictly within StudyLock.
+- **Restriction Capability & Enforcement (`RestrictionEngine`):** Truthful macOS capability inspection (`WKWebView`, unsandboxed `NSWorkspace` App Guard, foreground `PresentationOptions`), explicit App Guard authorization flow, configurable policies (`Strict Study`, `Balanced Study`, `Browser-Focused Study`, `Custom`), transactional session integration, idempotent cleanup, and crash recovery.
+- **Session Execution & Recovery (`SessionEngine`):** Timestamp-accurate countdown (`Date`, `mach_continuous_time()`, `kern.bootuuid`), sleep/wake recalculation, crash/restart recovery (`active_session.json` v2 + `restriction_state.json`), Dashboard metrics, and History.
 
-## Current Limitations (Planned in Phases 3–7 & Manual Verification)
-- **Scheduled Future Start Deferred:** Scheduled future start execution is marked `Coming Later` in `SessionSetupView`; sessions begin immediately when started.
-- **No Built-in Restricted Browser Yet (Phase 3):** The Restricted Browser tab is currently an informational placeholder.
-- **No Guardian Auth or App Guard Yet (Phases 4–5):** Password/Recovery Key exit authorization and unsandboxed `NSWorkspace` app blocking / kiosk presentation are not yet active.
-- **macOS Hardware Smoke Test Pending:** Phase 2 builds and 49 unit tests are verified on GitHub Actions `macos-26`; interactive GUI rendering, force-quit recovery, and physical lid-close sleep/wake cycles on MacBook Air M1 (`macOS 26.6.2`) still require manual verification using `StudyLock-arm64.zip`.
+## Current Limitations & Honest Boundaries
+- **Scheduled Future Start Deferred:** Marked `Coming Later`; sessions start immediately.
+- **Native macOS API Boundaries:** `FamilyControls` / `ManagedSettings` Screen Time app/web shielding is unavailable on native macOS desktop targets (iOS/iPadOS/Mac Catalyst only), and `NetworkExtension` (`NEFilterDataProvider`) requires Apple-approved System Extension entitlements unavailable to personal ad-hoc builds.
+- **Admin User Limits:** Unsandboxed `NSWorkspace` App Guard is reactive (post-launch) and cannot prevent `kill -9`, Activity Monitor Force Quit, or Terminal commands on an administrator account. See [MACOS_API_RESEARCH.md](Documentation/MACOS_API_RESEARCH.md) and [SECURITY_MODEL.md](Documentation/SECURITY_MODEL.md).
+- **Manual Hardware Smoke Test Pending:** Live GUI, `NSOpenPanel`, physical lid-close sleep/wake, and live external browser blocking require manual verification using [MANUAL_VERIFICATION_CHECKLIST.md](Documentation/MANUAL_VERIFICATION_CHECKLIST.md).
 
 ## Honest Scope & Documentation
-- [TECHNICAL_FEASIBILITY.md](TECHNICAL_FEASIBILITY.md) — Verified macOS API capabilities, entitlement limits, and hardware alignment
-- [ROADMAP.md](ROADMAP.md) — Phase 0–7 incremental build plan
+- [MACOS_API_RESEARCH.md](Documentation/MACOS_API_RESEARCH.md) — Verified official Apple Developer documentation API & entitlement findings
+- [TECHNICAL_FEASIBILITY.md](TECHNICAL_FEASIBILITY.md) — Hardware telemetry and platform feasibility summary
+- [ROADMAP.md](ROADMAP.md) — Incremental build roadmap
 - [BUILD_STATUS.md](BUILD_STATUS.md) — Latest build, unit test, and CI verification status
-- [Documentation/ARCHITECTURE.md](Documentation/ARCHITECTURE.md) — Module layout, state machine, and persistence design
-- [Documentation/SECURITY_MODEL.md](Documentation/SECURITY_MODEL.md) — 4-layer enforcement boundaries and Standard vs. Admin user setup
+- [Documentation/ARCHITECTURE.md](Documentation/ARCHITECTURE.md) — Module layout, state machines, and persistence design
+- [Documentation/SECURITY_MODEL.md](Documentation/SECURITY_MODEL.md) — Supported enforcement boundaries and Standard vs. Admin user setup
+- [Documentation/MANUAL_VERIFICATION_CHECKLIST.md](Documentation/MANUAL_VERIFICATION_CHECKLIST.md) — Step-by-step macOS hardware checklist
 
 ## Development, Build & Testing Instructions
 

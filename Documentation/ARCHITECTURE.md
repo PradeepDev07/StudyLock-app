@@ -4,53 +4,42 @@
 StudyLock uses a **Modular MVVM + Core Engines** architecture compiled under **Swift 6.0** (`SWIFT_STRICT_CONCURRENCY: complete`, deployment target `macOS 15.0`, `arm64`):
 
 - **`App/`**:
-  - `StudyLockApp`: `@main` SwiftUI entry initializing `PersistenceContainer` (with in-memory fallback + combined storage/seed error surfacing), `SwiftDataSessionPersistenceService`, `SessionEngine`, `AppCoordinator` (triggering `performLaunchRecovery()`), and `SystemLifecycleMonitor`.
-  - `AppDelegate`: `NSApplicationDelegate` intercepting normal quit (`applicationShouldTerminate`) when `coordinator.isSessionLocked` is true (Phase 2 dev quit notice; Phase 4 adds Guardian password auth) and invoking idempotent `handleAppWillTerminate()`.
-  - `AppCoordinator`: `@MainActor @Observable` coordinator owning `SessionEngine`, `SessionConfigurationDraft`, active sidebar `AppNavigationSection`, unified error presentation (`displayedErrorMessage`, `canRetryPendingCompletion`, `retryPendingCompletion()`, `dismissError()`), single-presentation completion routing (`onSessionCompleted`), and persistence save helpers.
-  - `RootContainerView`: `NavigationSplitView` shell routing onboarding and all feature views plus storage, session error (with retry action), quit-blocked, and recovery notice alerts.
+  - `StudyLockApp`: `@main` SwiftUI entry initializing `PersistenceContainer` (`StudyEnvironmentEntity`, `SessionPreset`, `StudySessionRecord`, `AppPreferences`), `SwiftDataSessionPersistenceService`, `SwiftDataStudyEnvironmentRepository`, `StudyBrowserViewModel`, `RestrictionEngine`, `SessionEngine`, `AppCoordinator` (running `performLaunchRecovery()`), and `SystemLifecycleMonitor`.
+  - `AppDelegate`: `NSApplicationDelegate` intercepting normal quit (`applicationShouldTerminate`) while `coordinator.isSessionLocked` is true and invoking idempotent `handleAppWillTerminate()`.
+  - `AppCoordinator`: `@MainActor @Observable` coordinator owning `SessionEngine`, `RestrictionEngine`, `StudyBrowserViewModel`, `StudyEnvironmentProviding`, `ApplicationCatalogService`, and unified error/recovery presentation.
+  - `RootContainerView`: `NavigationSplitView` shell routing Dashboard, Active Session, Session Setup, Study Environments, Presets, Study Browser, History, and Settings plus App Guard authorization, quit interception, recovery, and error alerts.
 - **`Models/`**:
-  - `DomainEnums.swift`: `StrictnessLevel`, `AppearancePreference`, `SessionEndReason`.
-  - `PersistenceModels.swift`: SwiftData `@Model` entities (`SessionPreset`, `StudySessionRecord`, `AppPreferences`) and `SessionRecordValidationError`.
-  - `SessionConfigurationModels.swift`: `Sendable` `Codable` structs (`AllowedApplicationEntry`, `AllowedWebsiteEntry`, `SessionConfigurationDraft`), `DevelopmentDurationOption` (10s/30s/60s dev testing), and `CodableDataHelper` (`encodeStrict` + logged fallback decode).
-- **`Core/`**:
-  - `SessionEngine/`:
-    - `SessionState`, `SessionTransitionError`, `SessionTransitionRecord`, and `SessionStateMachine`.
-    - `ClockSource` (`SystemClockSource` backed by `Date`, `mach_continuous_time()`, and `kern.bootuuid`) and pure `SessionTimingCalculator`.
-    - `SessionClockMonitor`: `@MainActor` single-task periodic tick coordinator with `TaskCancellationBox` safe `deinit`.
-    - `SessionEngine`: `@MainActor @Observable` lifecycle, persistence/snapshot rollback, throttled auto-completion retry (`15s` cooldown + explicit retry), `DashboardMetrics`, and deterministic launch recovery (`recoverOnLaunch()`).
-    - `SessionEngineErrors` & `DurationFormatting`.
-  - `System/`:
-    - `SystemLifecycleMonitor`: bridges `NSWorkspace.willSleepNotification`, `NSWorkspace.didWakeNotification`, `NSApplication.didBecomeActiveNotification`, and `NSApplication.willTerminateNotification` synchronously onto `@MainActor` when posted on the main thread.
-  - `Persistence/`:
-    - `PersistenceContainer` (`~/Library/Application Support/StudyLock/StudyLock.store`, custom `storeURL`, and `inMemory` mode).
-    - `SwiftDataSessionPersistenceService` (`SessionPersistenceProviding`).
-    - `ActiveSessionSnapshotStore`: versioned (`schemaVersion == 1`) atomic JSON snapshot (`active_session.json`) with validation and corruption handling.
-    - `SeedDataProvider`: idempotently seeds default `AppPreferences` and 4 built-in presets.
-- **`DesignSystem/` & `Components/`**:
-  - `StudyLockTheme`, `StudyLockTypography`, `StudyLockSpacing`, `StudyLockButtonStyles`, `CardContainer`, `EmptyStateView`, `MetricTileView`, and `StatusBadge`.
-- **`Features/`**:
-  - `Onboarding/OnboardingView.swift`
-  - `Dashboard/DashboardView.swift` (active session resume banner, real `DashboardMetrics`, presets, recent sessions)
-  - `SessionSetup/SessionSetupView.swift` (configuration, validation, `Coming Later` scheduled-start notice, `DEV / TESTING ONLY` 10s/30s/60s disclosure)
-  - `ActiveSession/ActiveSessionView.swift` (`ActiveSessionContainerView`, live `ActiveSessionView`)
-  - `ActiveSession/SessionCompletionView.swift`
-  - `Presets/PresetsOverviewView.swift`
-  - `History/HistoryView.swift` (deduplicated SwiftData history + `DashboardMetrics`)
-  - `Browser/BrowserPhasePreviewView.swift` (Phase 3 placeholder)
-  - `Settings/SettingsView.swift`
+  - `DomainEnums.swift`: `StrictnessLevel`, `AppearancePreference`, `SessionEndReason` (including `.cancelledByUser`).
+  - `PersistenceModels.swift`: SwiftData `@Model` entities (`StudyEnvironmentEntity`, `SessionPreset`, `StudySessionRecord` with immutable `environmentSnapshotData`, `AppPreferences`).
+  - `SessionConfigurationModels.swift`: `Sendable` `Codable` structs (`AllowedApplicationEntry`, `AllowedWebsiteEntry`, `SessionConfigurationDraft`), `DevelopmentDurationOption`, and `CodableDataHelper`.
+- **`Core/StudyEnvironment/`**:
+  - `StudyEnvironmentModels.swift`: `StudyEnvironmentConfiguration`, `BrowserSettings`, `StudyEnvironmentValidationError`.
+  - `StudyEnvironmentRepository.swift`: `SwiftDataStudyEnvironmentRepository` (create, rename, edit, duplicate, delete with last-environment guard, set default).
+  - `ApplicationCatalogService.swift`: Installed macOS `.app` discovery, `NSOpenPanel` picker, LaunchServices relocation/missing bundle validation, icon resolution, duplicate/self guards.
+  - `WebsiteNormalization.swift` & `WebsiteAllowlistMatcher.swift`: Strict URL/host parsing, Punycode/IDN normalization, IPv4/IPv6 detection, and DNS label-boundary matching (`.exactOnly`, `.exactAndWWW`, `.includeSubdomains`).
+  - `EnvironmentSnapshot.swift`: Immutable, versioned (`schemaVersion = 1`) start-time environment capture.
+- **`Core/StudyBrowser/`**:
+  - `StudyBrowserNavigationPolicy.swift`: Pure evaluation of schemes (`http`/`https` only), allowlist rules, redirects, subframes, and popups.
+  - `StudyBrowserViewModel.swift` & `StudyWebView.swift`: Controlled `WKWebView` + `WKNavigationDelegate` + `WKUIDelegate` integration, blocked navigation state, and error handling.
+- **`Core/RestrictionEngine/`**:
+  - `RestrictionCapability.swift`: `RestrictionCapabilityInspector` evaluating real macOS API support vs `.unsupported` / `.requiresEntitlement` capabilities.
+  - `RestrictionAuthorizationManager.swift`: Explicit App Guard consent, denial/cancellation/revocation handling, and persisted state (`restriction_authorization.json`).
+  - `RestrictionPolicy.swift`: `Strict Study`, `Balanced Study`, `Browser-Focused Study`, and `Custom` policies mapped directly to real mechanisms.
+  - `RestrictionStateMachine.swift`: Validated restriction lifecycle FSM (`inactive`..`failed`).
+  - `RestrictionProvider.swift`: `BrowserRestrictionProvider`, `MacOSAppRestrictionProvider` (unsandboxed `NSWorkspace` App Guard + protected OS safe-list + foreground `PresentationOptions`), and `WorkspaceControlling`.
+  - `RestrictionRecoveryStore.swift`: Atomic JSON `restriction_state.json` persistence for crash/restart reconciliation.
+  - `RestrictionEngine.swift`: Transactional activation/rollback, idempotent deactivation, authorization revocation handling, and truthful `RestrictionStatusSummary`.
+- **`Core/SessionEngine/` & `Core/Persistence/` & `Core/System/`**:
+  - `SessionEngine`, `SessionStateMachine`, `ClockSource`, `SessionClockMonitor`, `SystemLifecycleMonitor`, `ActiveSessionSnapshotStore` (v2 with v1 migration), `PersistenceContainer`, `SwiftDataSessionPersistenceService`, `SeedDataProvider`.
+- **`Features/` & `Components/` & `DesignSystem/`**:
+  - `StudyEnvironmentsView`, `StudyBrowserView`, `SessionSetupView`, `ActiveSessionView`, `SessionCompletionView`, `DashboardView`, `PresetsOverviewView`, `HistoryView`, `SettingsView`, `OnboardingView`, `AllowlistEditorComponents`, `RestrictionStatusCard`.
 
-## Session State Machine
+## Session + Restriction Lifecycle
 ```
-IDLE ──▶ CONFIGURING ──▶ STARTING ──▶ ACTIVE_LOCKED
- ▲           │   ▲           │          │         │
- │           ▼   │           │          ▼         ▼
- │          IDLE └───────────┘    GUARDIAN_AUTH   EXPIRED ──▶ UNLOCKED
- │                                      │                        │
- └──────────────────────────────────────┴────────────────────────┘
+Validate Draft & Environment
+  ──▶ Capture Immutable EnvironmentSnapshot
+  ──▶ RestrictionEngine (Capabilities + Auth + Activate Providers + Save restriction_state.json)
+  ──▶ Persist SwiftData StudySessionRecord + ActiveSessionSnapshot (v2)
+  ──▶ SessionStateMachine -> ACTIVE_LOCKED + Start Clock
 ```
-All transitions are validated by `SessionStateMachine`; early unlock from `GUARDIAN_AUTH` requires `guardianVerified: true`.
-
-## Persistence & Recovery Design
-- **SwiftData Store:** Persists `StudySessionRecord`, `SessionPreset`, and `AppPreferences` in `~/Library/Application Support/StudyLock/StudyLock.store`. `StudySessionRecord.create` strictly validates JSON encoding via `CodableDataHelper.encodeStrict`.
-- **Atomic Active Session Snapshot (`active_session.json`):** Written atomically via `ActiveSessionSnapshotStore` on session start, `willSleep`, `willTerminate`, and snapshotless record recovery; cleared on completion. Launch recovery handles active restoration, expired-while-closed auto-completion, missing SwiftData records, stale snapshots, corrupted/unsupported snapshots, missing `startedAt`, duplicate active record reconciliation, and error surfacing. (HMAC-SHA256 snapshot signing arrives in Phase 4.)
-- **Secrets (Planned Phase 4):** Guardian password verifier, Recovery Key verifier, and HMAC key stored in the Legacy macOS Keychain (`Security.framework`).
+If SwiftData or snapshot persistence fails after restriction activation, `SessionEngine` rolls back `RestrictionEngine` immediately. On completion, expiration, cancellation, or stale-state recovery, `RestrictionEngine.deactivateRestrictions` runs idempotently and clears `restriction_state.json`.

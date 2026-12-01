@@ -50,7 +50,7 @@ struct StatusBadge: View {
                 systemImage: "checkmark.circle.fill",
                 tone: .success
             )
-        case .endedEarlyInDevelopment, .guardianUnlocked:
+        case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledByUser:
             return StatusBadge(
                 title: session.endReason?.displayTitle ?? "Ended Early",
                 systemImage: "flag.slash",

@@ -14,24 +14,28 @@ struct SettingsView: View {
         coordinator.currentState.isConfigurationEditable
     }
 
+    private var authManager: RestrictionAuthorizationManager {
+        coordinator.restrictionEngine.authorizationManager
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-            Text("Settings")
+            Text("Settings & Capabilities")
                 .font(StudyLockTypography.pageTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
 
             if let preferences {
                 appearanceAndDefaultsCard(preferences: preferences)
-                securityAndLimitationsCard(preferences: preferences)
-            } else {
-                CardContainer {
-                    EmptyStateView(
-                        title: "Preferences Unavailable",
-                        message: "App preferences have not finished initializing.",
-                        systemImage: "gearshape"
-                    )
-                }
             }
+
+            authorizationCard
+
+            capabilitiesMatrixCard
+
+            recoveryAndPrivacyCard
+        }
+        .onAppear {
+            coordinator.restrictionEngine.refreshCapabilities()
         }
     }
 
@@ -95,56 +99,6 @@ struct SettingsView: View {
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Default Strictness Profile")
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Applied to newly created custom sessions.")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-                    Spacer()
-                    Picker("Default Strictness", selection: Binding(
-                        get: { preferences.defaultStrictness },
-                        set: { newValue in
-                            preferences.defaultStrictness = newValue
-                            preferences.updatedAt = Date()
-                            coordinator.saveContext(modelContext)
-                        }
-                    )) {
-                        ForEach(StrictnessLevel.allCases) { level in
-                            Text(level.shortLabel).tag(level)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 190)
-                    .disabled(!isEditable)
-                }
-
-                Divider()
-
-                Toggle(isOn: Binding(
-                    get: { preferences.blockExternalBrowsersByDefault },
-                    set: { newValue in
-                        preferences.blockExternalBrowsersByDefault = newValue
-                        preferences.updatedAt = Date()
-                        coordinator.saveContext(modelContext)
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Block External Browsers by Default (Enforced in Phase 5)")
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Saved preference for Phase 5 App Guard: disallow Safari, Chrome, Firefox, Arc, Brave, Edge, and Comet unless explicitly added.")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-                }
-                .disabled(!isEditable)
-
-                Divider()
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
                         Text("Welcome Tour")
                             .font(StudyLockTypography.bodyMedium)
                             .foregroundStyle(StudyLockTheme.primaryText)
@@ -165,35 +119,125 @@ struct SettingsView: View {
         }
     }
 
-    private func securityAndLimitationsCard(preferences: AppPreferences) -> some View {
+    private var authorizationCard: some View {
         CardContainer {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                Text("Guardian & System Architecture Status")
+            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+                HStack {
+                    Text("Restriction Authorization")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    StatusBadge(
+                        title: authManager.appGuardAuthorization.displayTitle,
+                        systemImage: authManager.appGuardAuthorization == .authorized ? "checkmark.shield.fill" : "hand.raised.fill",
+                        tone: authManager.appGuardAuthorization == .authorized ? .success : .warning
+                    )
+                }
+
+                Text(authManager.explanationText)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+
+                HStack(spacing: StudyLockSpacing.sm) {
+                    switch authManager.appGuardAuthorization {
+                    case .authorized:
+                        Button("Revoke App Guard Permission", role: .destructive) {
+                            authManager.revokeAppGuardAuthorization()
+                        }
+                        .buttonStyle(DestructiveActionButtonStyle())
+                    case .notDetermined:
+                        Button("Authorize App Guard") {
+                            authManager.isPresentingAuthorizationPrompt = true
+                        }
+                        .buttonStyle(PrimaryActionButtonStyle())
+                    case .denied, .revoked:
+                        Button("Retry Authorization") {
+                            authManager.resetForRetry()
+                        }
+                        .buttonStyle(PrimaryActionButtonStyle())
+                    case .unavailable:
+                        Text("App Guard is unavailable because App Sandbox is enabled.")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.dangerCrimson)
+                    }
+                }
+            }
+        }
+    }
+
+    private var capabilitiesMatrixCard: some View {
+        CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+                Text("macOS Restriction Capabilities")
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
+                ForEach(coordinator.restrictionEngine.capabilityDescriptors) { capability in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(capability.kind.title)
+                                .font(StudyLockTypography.bodyMedium)
+                                .foregroundStyle(StudyLockTheme.primaryText)
+                            Spacer()
+                            StatusBadge(
+                                title: capability.status.displayTitle,
+                                systemImage: capability.status.isUsable ? "checkmark.circle.fill" : "info.circle",
+                                tone: tone(for: capability.status)
+                            )
+                        }
+                        Text("API: \(capability.kind.apiMechanism)")
+                            .font(StudyLockTypography.monoCode)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                        Text(capability.detail)
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.secondaryText)
+                        Text("Limitation: \(capability.limitationNote)")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                    }
+                    .padding(.vertical, StudyLockSpacing.xxs)
+
+                    if capability.id != coordinator.restrictionEngine.capabilityDescriptors.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    private var recoveryAndPrivacyCard: some View {
+        CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
                 HStack {
-                    Text("Guardian Exit Protection")
-                        .font(StudyLockTypography.bodyMedium)
+                    Text("Recovery, Privacy & System Boundaries")
+                        .font(StudyLockTypography.sectionTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
                     Spacer()
-                    StatusBadge(title: "Phase 4", systemImage: "key.fill", tone: .neutral)
+                    if coordinator.canRetryRestrictionCleanup {
+                        Button("Run Restriction Cleanup") {
+                            coordinator.retryPendingRestrictionCleanup()
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                    }
                 }
 
-                HStack {
-                    Text("App Guard (Unsandboxed NSWorkspace)")
-                        .font(StudyLockTypography.bodyMedium)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Spacer()
-                    StatusBadge(title: "Phase 5", systemImage: "macwindow.badge.plus", tone: .neutral)
-                }
+                Text("• Local-First & Private: Environments, session snapshots, and history stay on your Mac under ~/Library/Application Support/StudyLock/. StudyLock collects no telemetry, browsing content, or administrator passwords.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
 
-                Divider()
-
-                Text("Note: StudyLock operates as an unsandboxed personal macOS app. For maximum lockdown resistance against admin terminal/force-quit bypasses, run study sessions from a Standard (non-admin) macOS account with macOS Screen Time enabled.")
+                Text("• Honest Administrator Limits: StudyLock is a normal user-space macOS application. It cannot prevent Force Quit, kill -9, Terminal commands, or account switching while you are logged into an Administrator account. For stronger OS-level limits, study inside a Standard (non-admin) macOS account with System Settings > Screen Time.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
             }
+        }
+    }
+
+    private func tone(for status: RestrictionCapabilityStatus) -> BadgeTone {
+        switch status {
+        case .active: .success
+        case .supported: .accent
+        case .requiresAuthorization, .requiresConfiguration: .warning
+        case .unsupported, .requiresEntitlement, .failed: .neutral
         }
     }
 }

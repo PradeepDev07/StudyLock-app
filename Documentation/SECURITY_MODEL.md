@@ -1,24 +1,28 @@
-# StudyLock Security Model
+# StudyLock Security & Restriction Model
 
-StudyLock enforces a **4-layer security model** tailored to a personally administered Apple Silicon Mac (`macOS 26.6.2`).
+StudyLock enforces a **truthful, user-space native macOS security model** built strictly on verified, officially supported macOS APIs. See [MACOS_API_RESEARCH.md](MACOS_API_RESEARCH.md) for primary Apple documentation evidence.
 
-## Layer 1 — App-Level Enforcement
-- Explicit state machine preventing edits or casual cancellation during `ACTIVE_LOCKED`.
-- Quit interception (`NSApplicationDelegate.applicationShouldTerminate`) + disabled sudden/automatic termination in `Info.plist`.
-- Built-in `WKWebView` domain/subdomain allow-list checking every main-frame navigation, server redirect, popup (`createWebViewWith`), and non-HTTP(S) scheme.
-- Unsandboxed `NSWorkspace` App Guard terminating or hiding unapproved GUI applications (including unapproved external browsers such as Safari, Chrome, Firefox, Arc, Brave, Edge, and `Comet`), while protecting critical macOS system processes via a hardcoded safe-list.
-- Optional Strict Single-App Focus mode using `NSApplication.PresentationOptions` (`.hideDock`, `.disableProcessSwitching`, `.disableForceQuit`, `.disableSessionTermination`).
-- Guardian password + 24-character Recovery Key hashed with PBKDF2-HMAC-SHA256 and rate-limited with persisted exponential backoff.
+## 1. Supported Enforcement Layers
+1. **Controlled In-App Browser (`WebKit` `WKWebView`):**
+   - Evaluates main-frame navigations, server redirects (`navigationResponse`), `target="_blank"` popups (`createWebViewWith`), and subframes against `EnvironmentSnapshot.allowedWebsites`.
+   - Permits `http` and `https` only; rejects `javascript:`, `file:`, `data:`, `about:`, custom app schemes, raw IPv4/IPv6 navigation, and lookalike/substring domains.
+   - **Boundary:** Controls navigation solely inside StudyLock's built-in browser window.
+2. **Unsandboxed App Guard (`AppKit` `NSWorkspace` + `NSRunningApplication`):**
+   - Requires explicit user authorization via `RestrictionAuthorizationManager` and `com.apple.security.app-sandbox = false`.
+   - Monitors `didLaunchApplicationNotification`, `didActivateApplicationNotification`, and currently running `.regular` GUI applications, terminating/hiding unapproved apps and external browsers (`Safari`, `Chrome`, `Firefox`, `Arc`, `Brave`, `Edge`, `Opera`, `Vivaldi`, `DuckDuckGo`, `Comet`, etc.) while strictly protecting critical macOS system processes (`Finder`, `Dock`, `loginwindow`, `SystemUIServer`, `ControlCenter`, `NotificationCenter`, `SecurityAgent`, `WindowManager`, `Spotlight`, etc.) and StudyLock itself.
+   - **Boundary:** Reactive post-launch enforcement; a brief window flash can occur and CLI utilities inside an allowed Terminal are not blocked.
+3. **Foreground Kiosk Presentation (`NSApplication.PresentationOptions`):**
+   - When enabled by policy (`Strict Study` / `Custom`) and StudyLock is foregrounded, sets `.hideDock`, `.disableProcessSwitching`, and `.disableForceQuit`. Automatically cleared when resigning active or ending the session.
+4. **Accidental Quit Interception (`NSApplicationDelegate.applicationShouldTerminate`):**
+   - Intercepts `Cmd+Q` and Dock Quit during active sessions, prompting the user to keep studying or explicitly cancel and restore the environment.
+5. **Immutable Session Snapshots & Crash Reconciliation:**
+   - Captures `EnvironmentSnapshot` at session start (`active_session.json` + SwiftData) and persists `restriction_state.json`. On launch after a crash or force-quit, reconciles session and restriction state and cleans up stale restrictions if expired.
 
-## Layer 2 — System-Level Mechanisms
-- `~/Library/LaunchAgents/com.studylock.watchdog.plist` using `KeepAlive` (`PathState`) to automatically relaunch StudyLock if terminated while locked, remaining dormant when idle.
-- Optional native **System Settings > Screen Time** configured manually by the Guardian.
+## 2. Unsupported / Unavailable OS-Level Capabilities (Truthfully Reported)
+- **`FamilyControls` / `ManagedSettings` / `DeviceActivity`:** Unavailable on native macOS desktop targets (iOS/iPadOS/Mac Catalyst only per Apple documentation) and gated behind Apple's `com.apple.developer.family-controls` entitlement.
+- **System-Wide Network Filtering (`NEFilterDataProvider` / `EndpointSecurity`):** Requires System Extension entitlements, paid Apple Developer Program enrollment, provisioning profiles, and Apple approval.
+- **Administrator Account Limits:** On an `admin` account, no user-space app can prevent `kill -9`, Activity Monitor Force Quit, `sudo`, Fast User Switching, or manual file deletion. For stronger OS-level restrictions, study from a **Standard (non-admin)** macOS account alongside admin-managed **System Settings > Screen Time**.
 
-## Layer 3 — Account-Level Separation (Recommended for Strict Enforcement)
-- If strong adversarial resistance is needed, create a **Standard (Non-Admin)** macOS user account for study sessions while keeping `macki` (`admin`) password-protected by the Guardian. Standard accounts cannot run `sudo`, modify `/Applications/StudyLock.app`, change system time, or bypass Screen Time.
-
-## Layer 4 — Documented Limits on an Admin Account
-- While logged into an Administrator account (`macki`), software cannot stop `sudo`, `kill -9`, `launchctl bootout`, deleting Application Support files, or macOS Recovery Mode.
-- `PresentationOptions` apply only while StudyLock is foregrounded.
-- `WKWebView` restrictions apply solely inside StudyLock's built-in browser.
-- `FamilyControls`, `NEFilterDataProvider`, and `EndpointSecurity` are unavailable without paid Apple Developer Program enrollment and explicit Apple entitlement approval.
+## 3. Privacy Guarantees
+- No telemetry, analytics, cloud sync, browsing-history collection, or administrator credential storage.
+- All environments, snapshots, and session records remain local under `~/Library/Application Support/StudyLock/`.

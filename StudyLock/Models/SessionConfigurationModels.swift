@@ -13,13 +13,47 @@ struct AllowedApplicationEntry: Codable, Hashable, Sendable, Identifiable {
         bundleIdentifier: String,
         displayName: String,
         bundlePath: String? = nil,
-        isBrowser: Bool = false
+        isBrowser: Bool? = nil
     ) {
+        let trimmedID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.id = id
-        self.bundleIdentifier = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.bundleIdentifier = trimmedID
+        self.displayName = trimmedName
         self.bundlePath = bundlePath
-        self.isBrowser = isBrowser
+        self.isBrowser = isBrowser ?? Self.isKnownBrowser(bundleIdentifier: trimmedID, displayName: trimmedName)
+    }
+
+    var normalizedBundleIdentifier: String {
+        bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static let knownBrowserBundleIdentifiers: Set<String> = [
+        "com.apple.safari",
+        "com.apple.safaritechnologypreview",
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "company.thebrowser.browser",
+        "com.brave.browser",
+        "com.microsoft.edgemac",
+        "com.operasoftware.opera",
+        "com.vivaldi.vivaldi",
+        "com.duckduckgo.macos.browser",
+        "ai.perplexity.comet",
+        "org.chromium.chromium",
+        "com.sigmaos.sigmaos",
+        "app.zen-browser.zen"
+    ]
+
+    static func isKnownBrowser(bundleIdentifier: String, displayName: String = "") -> Bool {
+        let normalizedID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if knownBrowserBundleIdentifiers.contains(normalizedID) {
+            return true
+        }
+        let lowerName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lowerName.contains("comet") || lowerName.contains("browser")
     }
 }
 
@@ -27,45 +61,72 @@ struct AllowedWebsiteEntry: Codable, Hashable, Sendable, Identifiable {
     let id: UUID
     var domain: String
     var includeSubdomains: Bool
+    var subdomainPolicy: SubdomainMatchingPolicy?
+    var displayDomain: String?
     var label: String?
 
     init(
         id: UUID = UUID(),
         domain: String,
         includeSubdomains: Bool = true,
+        subdomainPolicy: SubdomainMatchingPolicy? = nil,
         label: String? = nil
     ) {
         self.id = id
-        self.domain = Self.normalizeInputDomain(domain)
-        self.includeSubdomains = includeSubdomains
+        switch WebsiteNormalization.normalizeAllowlistInput(domain) {
+        case let .success(normalized):
+            self.domain = normalized.asciiHost
+            self.displayDomain = normalized.isInternationalized ? normalized.displayHost : nil
+        case .failure:
+            self.domain = WebsiteNormalization.normalizedDomainString(from: domain)
+            self.displayDomain = nil
+        }
+
+        let resolvedPolicy = subdomainPolicy ?? (includeSubdomains ? .includeSubdomains : .exactOnly)
+        self.subdomainPolicy = resolvedPolicy
+        self.includeSubdomains = (resolvedPolicy == .includeSubdomains)
         self.label = label
     }
 
+    var effectiveSubdomainPolicy: SubdomainMatchingPolicy {
+        subdomainPolicy ?? (includeSubdomains ? .includeSubdomains : .exactOnly)
+    }
+
+    var formattedDisplayDomain: String {
+        if let displayDomain, !displayDomain.isEmpty, displayDomain != domain {
+            return "\(displayDomain) (\(domain))"
+        }
+        return domain
+    }
+
     static func normalizeInputDomain(_ raw: String) -> String {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let schemeRange = trimmed.range(of: "://") {
-            trimmed = String(trimmed[schemeRange.upperBound...])
-        }
-        if let slashIndex = trimmed.firstIndex(of: "/") {
-            trimmed = String(trimmed[..<slashIndex])
-        }
-        if let colonIndex = trimmed.firstIndex(of: ":") {
-            trimmed = String(trimmed[..<colonIndex])
-        }
-        return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        WebsiteNormalization.normalizedDomainString(from: raw)
     }
 
     static func isValidDomain(_ raw: String) -> Bool {
-        let normalized = normalizeInputDomain(raw)
-        guard !normalized.isEmpty, normalized.contains(".") else { return false }
-        let labels = normalized.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2 else { return false }
-        let allowedChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
-        return labels.allSatisfy { label in
-            !label.isEmpty
-                && !label.hasPrefix("-")
-                && !label.hasSuffix("-")
-                && label.unicodeScalars.allSatisfy { allowedChars.contains($0) }
+        if case .success = WebsiteNormalization.normalizeAllowlistInput(raw) {
+            return true
+        }
+        return false
+    }
+
+    static func validateAndCreate(
+        _ raw: String,
+        subdomainPolicy: SubdomainMatchingPolicy = .includeSubdomains,
+        label: String? = nil
+    ) -> Result<AllowedWebsiteEntry, WebsiteValidationError> {
+        switch WebsiteNormalization.normalizeAllowlistInput(raw) {
+        case let .success(normalized):
+            var entry = AllowedWebsiteEntry(
+                domain: normalized.asciiHost,
+                includeSubdomains: subdomainPolicy == .includeSubdomains,
+                subdomainPolicy: subdomainPolicy,
+                label: label
+            )
+            entry.displayDomain = normalized.isInternationalized ? normalized.displayHost : nil
+            return .success(entry)
+        case let .failure(error):
+            return .failure(error)
         }
     }
 }
@@ -80,6 +141,9 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
     var allowedApplications: [AllowedApplicationEntry]
     var allowedWebsites: [AllowedWebsiteEntry]
     var sourcePresetName: String?
+    var environmentID: UUID?
+    var restrictionPolicy: RestrictionPolicy?
+    var browserSettings: BrowserSettings?
 
     static let minimumDurationMinutes = 5
     static let maximumDurationMinutes = 720
@@ -93,7 +157,10 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
         strictness: StrictnessLevel = .standardMultiApp,
         allowedApplications: [AllowedApplicationEntry] = [],
         allowedWebsites: [AllowedWebsiteEntry] = [],
-        sourcePresetName: String? = nil
+        sourcePresetName: String? = nil,
+        environmentID: UUID? = nil,
+        restrictionPolicy: RestrictionPolicy? = nil,
+        browserSettings: BrowserSettings? = nil
     ) {
         self.name = name
         self.goal = goal
@@ -104,6 +171,17 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
         self.allowedApplications = allowedApplications
         self.allowedWebsites = allowedWebsites
         self.sourcePresetName = sourcePresetName
+        self.environmentID = environmentID
+        self.restrictionPolicy = restrictionPolicy
+        self.browserSettings = browserSettings
+    }
+
+    var effectiveRestrictionPolicy: RestrictionPolicy {
+        restrictionPolicy ?? RestrictionPolicy.fromStrictness(strictness)
+    }
+
+    var effectiveBrowserSettings: BrowserSettings {
+        browserSettings ?? BrowserSettings()
     }
 
     func validationErrors(now: Date = Date(), bypassDurationRange: Bool = false) -> [String] {

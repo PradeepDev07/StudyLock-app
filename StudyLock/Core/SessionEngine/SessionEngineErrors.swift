@@ -8,6 +8,9 @@ enum SessionEngineError: Error, Equatable, LocalizedError, Sendable {
     case noActiveSession
     case invalidStateTransition(String)
     case recoveryFailed(String)
+    case restrictionAuthorizationRequired(String)
+    case restrictionActivationFailed(String)
+    case restrictionDeactivationFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +28,12 @@ enum SessionEngineError: Error, Equatable, LocalizedError, Sendable {
             detail
         case let .recoveryFailed(detail):
             "Session recovery failed: \(detail)"
+        case let .restrictionAuthorizationRequired(detail):
+            detail
+        case let .restrictionActivationFailed(detail):
+            "Failed to activate session restrictions: \(detail)"
+        case let .restrictionDeactivationFailed(detail):
+            "Session ended, but restriction cleanup failed: \(detail)"
         }
     }
 }

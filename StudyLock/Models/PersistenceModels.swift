@@ -80,11 +80,79 @@ enum SessionRecordValidationError: Error, Equatable, LocalizedError, Sendable {
 }
 
 @Model
+final class StudyEnvironmentEntity {
+    @Attribute(.unique) var environmentID: UUID
+    var schemaVersion: Int
+    var name: String
+    var summary: String
+    var allowedApplicationsData: Data
+    var allowedWebsitesData: Data
+    var restrictionPolicyData: Data
+    var browserSettingsData: Data
+    var isDefault: Bool
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(
+        environmentID: UUID = UUID(),
+        schemaVersion: Int = 1,
+        name: String,
+        summary: String = "",
+        allowedApplications: [AllowedApplicationEntry] = [],
+        allowedWebsites: [AllowedWebsiteEntry] = [],
+        restrictionPolicy: RestrictionPolicy = .balancedStudy,
+        browserSettings: BrowserSettings = BrowserSettings(),
+        isDefault: Bool = false,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.environmentID = environmentID
+        self.schemaVersion = schemaVersion
+        self.name = name
+        self.summary = summary
+        self.allowedApplicationsData = CodableDataHelper.encode(allowedApplications)
+        self.allowedWebsitesData = CodableDataHelper.encode(allowedWebsites)
+        self.restrictionPolicyData = CodableDataHelper.encode(restrictionPolicy)
+        self.browserSettingsData = CodableDataHelper.encode(browserSettings)
+        self.isDefault = isDefault
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    func toConfiguration() -> StudyEnvironmentConfiguration {
+        StudyEnvironmentConfiguration(
+            id: environmentID,
+            name: name,
+            summary: summary,
+            allowedApplications: CodableDataHelper.decode([AllowedApplicationEntry].self, from: allowedApplicationsData, fallback: []),
+            allowedWebsites: CodableDataHelper.decode([AllowedWebsiteEntry].self, from: allowedWebsitesData, fallback: []),
+            restrictionPolicy: CodableDataHelper.decode(RestrictionPolicy.self, from: restrictionPolicyData, fallback: .balancedStudy),
+            browserSettings: CodableDataHelper.decode(BrowserSettings.self, from: browserSettingsData, fallback: BrowserSettings()),
+            isDefault: isDefault,
+            createdAt: createdAt,
+            updatedAt: updatedAt
+        )
+    }
+
+    func apply(_ configuration: StudyEnvironmentConfiguration) throws {
+        name = configuration.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        summary = configuration.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        allowedApplicationsData = try CodableDataHelper.encodeStrict(configuration.allowedApplications)
+        allowedWebsitesData = try CodableDataHelper.encodeStrict(configuration.allowedWebsites)
+        restrictionPolicyData = try CodableDataHelper.encodeStrict(configuration.restrictionPolicy)
+        browserSettingsData = try CodableDataHelper.encodeStrict(configuration.browserSettings)
+        isDefault = configuration.isDefault
+        updatedAt = configuration.updatedAt
+    }
+}
+
+@Model
 final class StudySessionRecord {
     @Attribute(.unique) var sessionID: UUID
     var name: String
     var goal: String
     var presetName: String?
+    var environmentID: UUID?
     var durationSeconds: TimeInterval
     var strictnessRaw: String
     var stateRaw: String
@@ -95,6 +163,7 @@ final class StudySessionRecord {
     var endReasonRaw: String?
     var allowedApplicationsData: Data
     var allowedWebsitesData: Data
+    var environmentSnapshotData: Data?
     var createdAt: Date
 
     init(
@@ -102,6 +171,7 @@ final class StudySessionRecord {
         name: String,
         goal: String = "",
         presetName: String? = nil,
+        environmentID: UUID? = nil,
         durationSeconds: TimeInterval = TimeInterval(SessionConfigurationDraft.minimumDurationMinutes * 60),
         strictness: StrictnessLevel = .standardMultiApp,
         state: SessionState = .idle,
@@ -112,12 +182,14 @@ final class StudySessionRecord {
         endReason: SessionEndReason? = nil,
         allowedApplications: [AllowedApplicationEntry] = [],
         allowedWebsites: [AllowedWebsiteEntry] = [],
+        environmentSnapshotData: Data? = nil,
         createdAt: Date = Date()
     ) {
         self.sessionID = sessionID
         self.name = name
         self.goal = goal
         self.presetName = presetName
+        self.environmentID = environmentID
         self.durationSeconds = max(0, durationSeconds)
         self.strictnessRaw = strictness.rawValue
         self.stateRaw = state.rawValue
@@ -128,6 +200,7 @@ final class StudySessionRecord {
         self.endReasonRaw = endReason?.rawValue
         self.allowedApplicationsData = CodableDataHelper.encode(allowedApplications)
         self.allowedWebsitesData = CodableDataHelper.encode(allowedWebsites)
+        self.environmentSnapshotData = environmentSnapshotData
         self.createdAt = createdAt
     }
 
@@ -135,6 +208,7 @@ final class StudySessionRecord {
         from draft: SessionConfigurationDraft,
         durationSecondsOverride: TimeInterval? = nil,
         state: SessionState = .idle,
+        environmentSnapshotData: Data? = nil,
         now: Date = Date()
     ) throws -> StudySessionRecord {
         let isOverride = durationSecondsOverride != nil
@@ -160,12 +234,14 @@ final class StudySessionRecord {
             name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             goal: draft.goal.trimmingCharacters(in: .whitespacesAndNewlines),
             presetName: draft.sourcePresetName,
+            environmentID: draft.environmentID,
             durationSeconds: resolvedDuration,
             strictness: draft.strictness,
             state: state,
             scheduledStartAt: draft.hasScheduledStart ? draft.scheduledStartAt : nil,
             allowedApplications: draft.allowedApplications,
             allowedWebsites: draft.allowedWebsites,
+            environmentSnapshotData: environmentSnapshotData,
             createdAt: now
         )
     }

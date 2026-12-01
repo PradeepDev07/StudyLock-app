@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
 
-        if coordinator.allowDevelopmentQuit {
+        if coordinator.allowControlledQuit {
             return .terminateNow
         }
 

@@ -1,7 +1,7 @@
 import Foundation
 
 struct ActiveSessionSnapshot: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     let sessionID: UUID
@@ -15,6 +15,7 @@ struct ActiveSessionSnapshot: Codable, Equatable, Sendable {
     var lastPersistedAt: Date
     let startedContinuousSeconds: TimeInterval?
     let bootSessionID: String?
+    let environmentSnapshot: EnvironmentSnapshot?
 
     init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -28,7 +29,8 @@ struct ActiveSessionSnapshot: Codable, Equatable, Sendable {
         plannedEndAt: Date,
         lastPersistedAt: Date,
         startedContinuousSeconds: TimeInterval? = nil,
-        bootSessionID: String? = nil
+        bootSessionID: String? = nil,
+        environmentSnapshot: EnvironmentSnapshot? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.sessionID = sessionID
@@ -42,6 +44,7 @@ struct ActiveSessionSnapshot: Codable, Equatable, Sendable {
         self.lastPersistedAt = lastPersistedAt
         self.startedContinuousSeconds = startedContinuousSeconds
         self.bootSessionID = bootSessionID
+        self.environmentSnapshot = environmentSnapshot
     }
 }
 
@@ -135,8 +138,16 @@ struct ActiveSessionSnapshotStore: ActiveSessionSnapshotStoring {
             return .invalid(reason: "Corrupted active session snapshot JSON.")
         }
 
-        guard snapshot.schemaVersion == ActiveSessionSnapshot.currentSchemaVersion else {
+        guard (1...ActiveSessionSnapshot.currentSchemaVersion).contains(snapshot.schemaVersion) else {
             return .invalid(reason: "Unsupported snapshot schema version \(snapshot.schemaVersion).")
+        }
+
+        if let envSnapshot = snapshot.environmentSnapshot {
+            do {
+                try envSnapshot.validate()
+            } catch {
+                return .invalid(reason: error.localizedDescription)
+            }
         }
 
         guard !snapshot.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

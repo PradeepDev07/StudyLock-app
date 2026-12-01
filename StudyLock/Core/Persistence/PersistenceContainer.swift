@@ -9,6 +9,7 @@ enum PersistenceContainer {
     static func makeContainer(inMemory: Bool = false, storeURL: URL? = nil) throws -> ModelContainer {
         let schema = Schema([
             SessionPreset.self,
+            StudyEnvironmentEntity.self,
             StudySessionRecord.self,
             AppPreferences.self
         ])

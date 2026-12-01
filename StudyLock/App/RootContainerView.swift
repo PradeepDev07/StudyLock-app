@@ -52,7 +52,7 @@ struct RootContainerView: View {
             Text(startupError ?? "")
         }
         .alert(
-            "Session Error",
+            "Session & Restriction Error",
             isPresented: Binding(
                 get: { coordinator.displayedErrorMessage != nil },
                 set: { if !$0 { coordinator.dismissError() } }
@@ -63,33 +63,75 @@ struct RootContainerView: View {
                     coordinator.retryPendingCompletion()
                 }
             }
+            if coordinator.canRetryRestrictionCleanup {
+                Button("Retry Restriction Cleanup") {
+                    coordinator.retryPendingRestrictionCleanup()
+                }
+            }
             Button("OK", role: .cancel) {
                 coordinator.dismissError()
             }
         } message: {
             Text(coordinator.displayedErrorMessage ?? "")
         }
-        .alert("Quit Blocked While Locked", isPresented: $coordinator.showingQuitBlockedNotice) {
+        .alert("Quit Blocked During Active Session", isPresented: $coordinator.showingQuitBlockedNotice) {
             Button("Keep Session Running", role: .cancel) {}
-            Button("Quit App (Phase 2 Dev)", role: .destructive) {
-                coordinator.allowDevelopmentQuit = true
-                NSApplication.shared.terminate(nil)
+            Button("Cancel Session & Quit", role: .destructive) {
+                coordinator.cancelActiveSession()
+                if !coordinator.isSessionLocked {
+                    coordinator.allowControlledQuit = true
+                    NSApplication.shared.terminate(nil)
+                }
             }
         } message: {
-            Text("StudyLock intercepts normal quit during an active session. In Phase 2, you can use the dev quit action below to test restart recovery; Phase 4 adds Guardian password protection.")
+            Text("StudyLock prevents accidental quit while a study session is active. You can keep studying or explicitly cancel the session and restore your environment before quitting.")
         }
         .alert(
             "Session Recovery Notice",
             isPresented: Binding(
-                get: { coordinator.sessionEngine.recoveryNotice != nil },
-                set: { if !$0 { coordinator.sessionEngine.recoveryNotice = nil } }
+                get: {
+                    coordinator.sessionEngine.recoveryNotice != nil ||
+                    coordinator.restrictionEngine.recoveryNotice != nil
+                },
+                set: {
+                    if !$0 {
+                        coordinator.sessionEngine.recoveryNotice = nil
+                        coordinator.restrictionEngine.clearErrors()
+                    }
+                }
             )
         ) {
             Button("OK", role: .cancel) {
                 coordinator.sessionEngine.recoveryNotice = nil
+                coordinator.restrictionEngine.clearErrors()
             }
         } message: {
-            Text(coordinator.sessionEngine.recoveryNotice ?? "")
+            Text([
+                coordinator.sessionEngine.recoveryNotice,
+                coordinator.restrictionEngine.recoveryNotice
+            ].compactMap { $0 }.joined(separator: "\n\n"))
+        }
+        .alert(
+            "Authorize App Guard?",
+            isPresented: Binding(
+                get: { coordinator.restrictionEngine.authorizationManager.isPresentingAuthorizationPrompt },
+                set: { if !$0 { coordinator.restrictionEngine.authorizationManager.cancelAuthorizationPrompt() } }
+            )
+        ) {
+            Button("Authorize App Guard") {
+                coordinator.restrictionEngine.authorizationManager.grantAppGuardAuthorization()
+                coordinator.restrictionEngine.refreshCapabilities()
+                coordinator.dismissError()
+            }
+            Button("Deny", role: .destructive) {
+                coordinator.restrictionEngine.authorizationManager.denyAppGuardAuthorization()
+                coordinator.restrictionEngine.refreshCapabilities()
+            }
+            Button("Cancel", role: .cancel) {
+                coordinator.restrictionEngine.authorizationManager.cancelAuthorizationPrompt()
+            }
+        } message: {
+            Text(coordinator.restrictionEngine.authorizationManager.explanationText)
         }
     }
 
@@ -110,7 +152,7 @@ struct RootContainerView: View {
                     .padding(StudyLockSpacing.sm)
             }
             .background(StudyLockTheme.sidebarBackground)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 250)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 255)
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
@@ -125,21 +167,38 @@ struct RootContainerView: View {
     }
 
     private var sidebarStatusFooter: some View {
-        VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
-            HStack {
-                StatusBadge(
-                    title: coordinator.currentState.displayTitle,
-                    systemImage: coordinator.isSessionLocked ? "lock.fill" : "lock.open",
-                    tone: coordinator.isSessionLocked ? .success : .neutral
-                )
-                Spacer()
-            }
+        let restrictionSummary = coordinator.restrictionEngine.statusSummary
+        let restrictionTone: BadgeTone = switch restrictionSummary.tone {
+        case .active: .success
+        case .partial, .browserOnly: .accent
+        case .authorizationRequired, .unsupported, .configuredOnly: .warning
+        case .failed, .recoveryRequired: .danger
+        case .unrestricted: .neutral
+        }
 
-            Text("Phase 2 Session Engine")
-                .font(StudyLockTypography.caption)
-                .foregroundStyle(StudyLockTheme.tertiaryText)
+        return VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+            StatusBadge(
+                title: coordinator.currentState.displayTitle,
+                systemImage: coordinator.isSessionLocked ? "lock.fill" : "lock.open",
+                tone: coordinator.isSessionLocked ? .accent : .neutral
+            )
+
+            StatusBadge(
+                title: restrictionSummary.tone == .partial ? "Partial Enforcement" : restrictionSummary.headline,
+                systemImage: "shield.lefthalf.filled",
+                tone: restrictionTone
+            )
+            .lineLimit(1)
+
+            if let env = coordinator.activeOrSelectedEnvironment {
+                Text("Environment: \(env.name)")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
+                    .lineLimit(1)
+            }
         }
         .padding(StudyLockSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
                 .fill(StudyLockTheme.cardSurface)
@@ -159,10 +218,12 @@ struct RootContainerView: View {
             ActiveSessionContainerView(coordinator: coordinator)
         case .sessionSetup:
             SessionSetupView(coordinator: coordinator)
+        case .environments:
+            StudyEnvironmentsView(coordinator: coordinator)
         case .presets:
             PresetsOverviewView(coordinator: coordinator)
         case .browser:
-            BrowserPhasePreviewView()
+            StudyBrowserView(coordinator: coordinator)
         case .history:
             HistoryView()
         case .settings:

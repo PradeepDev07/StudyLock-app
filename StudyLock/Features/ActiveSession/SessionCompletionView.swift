@@ -8,8 +8,17 @@ struct SessionCompletionView: View {
         switch session.endReason {
         case .completedNormally, .recoveredExpired:
             .success
-        case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart, .none:
+        case .endedEarlyInDevelopment, .guardianUnlocked, .cancelledBeforeStart, .cancelledByUser, .none:
             .warning
+        }
+    }
+
+    private var endedEarlyOrCancelled: Bool {
+        switch session.endReason {
+        case .endedEarlyInDevelopment, .cancelledByUser, .cancelledBeforeStart:
+            true
+        case .completedNormally, .recoveredExpired, .guardianUnlocked, .none:
+            false
         }
     }
 
@@ -25,9 +34,9 @@ struct SessionCompletionView: View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.xl) {
             CardContainer(padding: StudyLockSpacing.xxl) {
                 VStack(spacing: StudyLockSpacing.md) {
-                    Image(systemName: session.endReason == .endedEarlyInDevelopment ? "flag.slash.circle.fill" : "checkmark.seal.fill")
+                    Image(systemName: endedEarlyOrCancelled ? "flag.slash.circle.fill" : "checkmark.seal.fill")
                         .font(.system(size: 48))
-                        .foregroundStyle(session.endReason == .endedEarlyInDevelopment ? StudyLockTheme.warningAmber : StudyLockTheme.activeEmerald)
+                        .foregroundStyle(endedEarlyOrCancelled ? StudyLockTheme.warningAmber : StudyLockTheme.activeEmerald)
 
                     StatusBadge(
                         title: session.endReason?.displayTitle ?? "Completed",

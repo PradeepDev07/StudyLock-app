@@ -1,15 +1,10 @@
-import AppKit
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SessionSetupView: View {
     @Bindable var coordinator: AppCoordinator
     @Environment(\.modelContext) private var modelContext
 
-    @State private var newWebsiteDomain = ""
-    @State private var includeSubdomains = true
-    @State private var websiteValidationError: String?
     @State private var customDurationText = ""
     @State private var customPresetSavedNotice: String?
     @State private var showingDeveloperTesting = false
@@ -18,6 +13,14 @@ struct SessionSetupView: View {
 
     private var isEditable: Bool {
         coordinator.currentState.isConfigurationEditable
+    }
+
+    private var activePolicy: RestrictionPolicy {
+        coordinator.sessionDraft.effectiveRestrictionPolicy
+    }
+
+    private var preflightStatusSummary: RestrictionStatusSummary {
+        coordinator.restrictionEngine.statusSummary(for: activePolicy)
     }
 
     private var customDurationParseError: String? {
@@ -36,6 +39,12 @@ struct SessionSetupView: View {
         if let parseError = customDurationParseError {
             errors.append(parseError)
         }
+        let missingApps = coordinator.applicationCatalog.validateAll(coordinator.sessionDraft.allowedApplications)
+            .filter { !$0.status.isAvailable }
+        if !missingApps.isEmpty {
+            let names = missingApps.map(\.entry.displayName).joined(separator: ", ")
+            errors.append("Unavailable allowed application(s): \(names). Remove or locate them before starting.")
+        }
         return errors
     }
 
@@ -50,7 +59,7 @@ struct SessionSetupView: View {
             if !isEditable {
                 CardContainer(padding: StudyLockSpacing.md) {
                     Label(
-                        "Configuration is read-only while a session is locked.",
+                        "Configuration is read-only while a session is active.",
                         systemImage: "lock.fill"
                     )
                     .font(StudyLockTypography.bodyMedium)
@@ -58,13 +67,34 @@ struct SessionSetupView: View {
                 }
             }
 
+            environmentSelectionCard
+
             sessionBasicsCard
 
-            strictnessCard
+            restrictionPolicyCard
 
-            allowedApplicationsCard
+            RestrictionStatusCard(
+                summary: preflightStatusSummary,
+                actionTitle: preflightStatusSummary.tone == .authorizationRequired ? "Authorize App Guard" : nil,
+                action: preflightStatusSummary.tone == .authorizationRequired ? {
+                    _ = coordinator.restrictionEngine.authorizationManager.beginAuthorizationRequestIfNeeded(for: activePolicy)
+                } : nil
+            )
 
-            allowedWebsitesCard
+            CardContainer {
+                AllowedAppsSectionEditor(
+                    allowedApplications: $coordinator.sessionDraft.allowedApplications,
+                    catalog: coordinator.applicationCatalog,
+                    isEditable: isEditable
+                )
+            }
+
+            CardContainer {
+                AllowedWebsitesSectionEditor(
+                    allowedWebsites: $coordinator.sessionDraft.allowedWebsites,
+                    isEditable: isEditable
+                )
+            }
 
             sessionSummaryCard
 
@@ -75,6 +105,7 @@ struct SessionSetupView: View {
         .onAppear {
             customDurationText = "\(coordinator.sessionDraft.durationMinutes)"
             coordinator.sessionDraft.hasScheduledStart = false
+            coordinator.restrictionEngine.refreshCapabilities()
         }
         .onChange(of: coordinator.sessionDraft.durationMinutes) { _, newValue in
             let expected = "\(newValue)"
@@ -103,22 +134,65 @@ struct SessionSetupView: View {
                     .foregroundStyle(StudyLockTheme.primaryText)
 
                 if let presetName = coordinator.sessionDraft.sourcePresetName {
-                    Text("Based on preset: \(presetName)")
+                    Text("Loaded from: \(presetName)")
                         .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.primaryAccent)
                 } else {
-                    Text("Define duration, strictness, allowed apps, and allowed study domains.")
+                    Text("Choose a study environment, duration, and restriction policy.")
                         .font(StudyLockTypography.body)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                 }
             }
             Spacer()
 
+            Button("Manage Environments") {
+                coordinator.selectedSection = .environments
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+
             Button("Cancel") {
                 coordinator.cancelConfiguration()
             }
             .buttonStyle(SecondaryActionButtonStyle())
             .disabled(!isEditable)
+        }
+    }
+
+    private var environmentSelectionCard: some View {
+        CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                HStack {
+                    Text("Study Environment")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    if !coordinator.environments.isEmpty {
+                        Picker("Study Environment", selection: Binding<UUID?>(
+                            get: { coordinator.sessionDraft.environmentID },
+                            set: { newID in
+                                if let newID, let env = coordinator.environments.first(where: { $0.id == newID }) {
+                                    coordinator.selectEnvironment(env, applyToDraft: true)
+                                }
+                            }
+                        )) {
+                            if coordinator.sessionDraft.environmentID == nil {
+                                Text("Custom / Preset Draft").tag(Optional<UUID>.none)
+                            }
+                            ForEach(coordinator.environments) { env in
+                                Text(env.isDefault ? "\(env.name) (Default)" : env.name)
+                                    .tag(Optional(env.id))
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 260)
+                        .disabled(!isEditable)
+                    }
+                }
+
+                Text("When the session starts, StudyLock captures an immutable snapshot of this environment so later environment edits do not affect your active session.")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+            }
         }
     }
 
@@ -133,7 +207,7 @@ struct SessionSetupView: View {
                     Text("Session Name")
                         .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.secondaryText)
-                    TextField("e.g., LeetCode Graph Problems", text: $coordinator.sessionDraft.name)
+                    TextField("e.g., Operating Systems Review", text: $coordinator.sessionDraft.name)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!isEditable)
                 }
@@ -142,7 +216,7 @@ struct SessionSetupView: View {
                     Text("Session Goal (Optional)")
                         .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.secondaryText)
-                    TextField("e.g., Complete 4 medium graph problems without external tabs", text: $coordinator.sessionDraft.goal)
+                    TextField("e.g., Finish virtual memory problem set", text: $coordinator.sessionDraft.goal)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!isEditable)
                 }
@@ -200,59 +274,37 @@ struct SessionSetupView: View {
                         }
                     }
                 }
-
-                Divider()
-
-                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Scheduled Future Start")
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Scheduled future starts are not yet available. Sessions start immediately when confirmed.")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-                    Spacer()
-                    StatusBadge(
-                        title: "Coming Later",
-                        systemImage: "calendar.badge.clock",
-                        tone: .neutral
-                    )
-                }
             }
         }
     }
 
-    private var strictnessCard: some View {
+    private var restrictionPolicyCard: some View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                Text("Strictness Level")
+                Text("Restriction Policy")
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
-                HStack(spacing: StudyLockSpacing.md) {
-                    ForEach(StrictnessLevel.allCases) { level in
-                        let isSelected = coordinator.sessionDraft.strictness == level
+                HStack(spacing: StudyLockSpacing.sm) {
+                    ForEach(RestrictionPolicyPreset.allCases) { preset in
+                        let isSelected = activePolicy.preset == preset
                         Button {
-                            coordinator.sessionDraft.strictness = level
+                            var nextPolicy = preset == .custom
+                                ? activePolicy
+                                : RestrictionPolicy.defaultPolicy(for: preset)
+                            nextPolicy.preset = preset
+                            coordinator.sessionDraft.restrictionPolicy = nextPolicy
+                            coordinator.sessionDraft.strictness = nextPolicy.mappedStrictness
                         } label: {
-                            VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
-                                HStack {
-                                    Label(level.title, systemImage: level.systemImage)
-                                        .font(StudyLockTypography.cardTitle)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
-                                    Spacer()
-                                    if isSelected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(StudyLockTheme.primaryAccent)
-                                    }
-                                }
-                                Text(level.summary)
+                            VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+                                Label(preset.shortLabel, systemImage: preset.systemImage)
+                                    .font(StudyLockTypography.cardTitle)
+                                    .foregroundStyle(StudyLockTheme.primaryText)
+                                Text(preset.title)
                                     .font(StudyLockTypography.caption)
                                     .foregroundStyle(StudyLockTheme.secondaryText)
-                                    .multilineTextAlignment(.leading)
                             }
-                            .padding(StudyLockSpacing.md)
+                            .padding(StudyLockSpacing.sm)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
@@ -267,181 +319,44 @@ struct SessionSetupView: View {
                         .disabled(!isEditable)
                     }
                 }
-            }
-        }
-    }
 
-    private var allowedApplicationsCard: some View {
-        CardContainer {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Allowed Applications")
-                            .font(StudyLockTypography.sectionTitle)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("StudyLock is always permitted. External browsers (Safari, Chrome, Firefox, Comet, Arc, Brave) are blocked by default unless explicitly added.")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-                    Spacer()
+                Text(activePolicy.preset.summary)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
 
-                    Button {
-                        pickApplicationFromDisk()
-                    } label: {
-                        Label("Add App...", systemImage: "folder.badge.plus")
-                    }
-                    .buttonStyle(SecondaryActionButtonStyle())
+                Divider()
+
+                Toggle("Enforce StudyLock browser allowlist", isOn: policyToggleBinding(\.enforceBrowserAllowlist))
                     .disabled(!isEditable)
-                }
-
-                HStack(spacing: StudyLockSpacing.xs) {
-                    Text("Quick add:")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
-
-                    quickAddAppButton(bundleID: "com.microsoft.VSCode", name: "Visual Studio Code", path: "/Applications/Visual Studio Code.app")
-                    quickAddAppButton(bundleID: "com.apple.Terminal", name: "Terminal", path: "/System/Applications/Utilities/Terminal.app")
-                    quickAddAppButton(bundleID: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app")
-                }
-
-                if coordinator.sessionDraft.allowedApplications.isEmpty {
-                    Text("No extra apps added. Only StudyLock and its built-in browser will be allowed.")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                        .padding(.vertical, StudyLockSpacing.xs)
-                } else {
-                    VStack(spacing: StudyLockSpacing.xs) {
-                        ForEach(coordinator.sessionDraft.allowedApplications) { app in
-                            HStack {
-                                Image(systemName: app.isBrowser ? "globe" : "app.fill")
-                                    .foregroundStyle(app.isBrowser ? StudyLockTheme.warningAmber : StudyLockTheme.primaryAccent)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(app.displayName)
-                                        .font(StudyLockTypography.bodyMedium)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
-                                    Text(app.bundleIdentifier)
-                                        .font(StudyLockTypography.monoCode)
-                                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                                }
-                                Spacer()
-                                if app.isBrowser {
-                                    StatusBadge(title: "External Browser", systemImage: "exclamationmark.triangle", tone: .warning)
-                                }
-                                Button(role: .destructive) {
-                                    coordinator.sessionDraft.allowedApplications.removeAll { $0.id == app.id }
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(StudyLockTheme.dangerCrimson)
-                                .disabled(!isEditable)
-                            }
-                            .padding(.vertical, StudyLockSpacing.xxs)
-                        }
-                    }
-                }
+                Toggle("Enforce unsandboxed NSWorkspace App Guard", isOn: policyToggleBinding(\.enforceAppGuard))
+                    .disabled(!isEditable)
+                Toggle("Block unapproved external browsers", isOn: policyToggleBinding(\.blockExternalBrowsers))
+                    .disabled(!isEditable)
+                Toggle("Enable foreground kiosk presentation options", isOn: policyToggleBinding(\.enableForegroundKioskOptions))
+                    .disabled(!isEditable)
+                Toggle("Allow early session cancellation", isOn: policyToggleBinding(\.allowEarlyCancellation))
+                    .disabled(!isEditable)
             }
         }
     }
 
-    private var allowedWebsitesCard: some View {
-        CardContainer {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Allowed Websites (Built-in Browser)")
-                        .font(StudyLockTypography.sectionTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Text("Enforced inside StudyLock's native WKWebView browser (Phase 3). All unapproved domains, redirects, and popups are blocked.")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.secondaryText)
-                }
-
-                HStack(spacing: StudyLockSpacing.xs) {
-                    TextField("Enter domain (e.g., leetcode.com)", text: $newWebsiteDomain)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(!isEditable)
-                        .onChange(of: newWebsiteDomain) { _, _ in
-                            websiteValidationError = nil
-                        }
-                        .onSubmit(addWebsiteFromInput)
-
-                    Toggle("Include subdomains", isOn: $includeSubdomains)
-                        .toggleStyle(.checkbox)
-                        .font(StudyLockTypography.caption)
-                        .disabled(!isEditable)
-
-                    Button("Add Domain", action: addWebsiteFromInput)
-                        .buttonStyle(SecondaryActionButtonStyle())
-                        .disabled(!isEditable || !AllowedWebsiteEntry.isValidDomain(newWebsiteDomain))
-                }
-
-                if let websiteValidationError {
-                    Label(websiteValidationError, systemImage: "exclamationmark.circle.fill")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.dangerCrimson)
-                }
-
-                HStack(spacing: StudyLockSpacing.xs) {
-                    Text("Suggestions:")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                    ForEach(["github.com", "docs.github.com", "developer.mozilla.org", "leetcode.com", "stackoverflow.com", "chatgpt.com"], id: \.self) { domain in
-                        Button(domain) {
-                            addWebsite(domain: domain, includeSubdomains: domain != "docs.github.com" && domain != "developer.mozilla.org")
-                        }
-                        .buttonStyle(.plain)
-                        .font(StudyLockTypography.caption)
-                        .padding(.horizontal, StudyLockSpacing.xs)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
-                                .fill(StudyLockTheme.subtleSurface)
-                        )
-                        .disabled(!isEditable)
-                    }
-                }
-
-                if coordinator.sessionDraft.allowedWebsites.isEmpty {
-                    Text("No websites allow-listed yet. The built-in browser will block all external sites.")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                        .padding(.vertical, StudyLockSpacing.xs)
-                } else {
-                    VStack(spacing: StudyLockSpacing.xs) {
-                        ForEach(coordinator.sessionDraft.allowedWebsites) { rule in
-                            HStack {
-                                Image(systemName: "checkmark.shield.fill")
-                                    .foregroundStyle(StudyLockTheme.activeEmerald)
-                                Text(rule.domain)
-                                    .font(StudyLockTypography.monoCode)
-                                    .foregroundStyle(StudyLockTheme.primaryText)
-                                Spacer()
-                                StatusBadge(
-                                    title: rule.includeSubdomains ? "*.subdomains" : "Exact host",
-                                    systemImage: rule.includeSubdomains ? "arrow.triangle.branch" : "equal",
-                                    tone: .neutral
-                                )
-                                Button(role: .destructive) {
-                                    coordinator.sessionDraft.allowedWebsites.removeAll { $0.id == rule.id }
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(StudyLockTheme.dangerCrimson)
-                                .disabled(!isEditable)
-                            }
-                            .padding(.vertical, StudyLockSpacing.xxs)
-                        }
-                    }
-                }
+    private func policyToggleBinding(_ keyPath: WritableKeyPath<RestrictionPolicy, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { activePolicy[keyPath: keyPath] },
+            set: { newValue in
+                var updated = activePolicy
+                updated[keyPath: keyPath] = newValue
+                updated.preset = .custom
+                coordinator.sessionDraft.restrictionPolicy = updated
+                coordinator.sessionDraft.strictness = updated.mappedStrictness
             }
-        }
+        )
     }
 
     private var sessionSummaryCard: some View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                Text("Session Summary")
+                Text("Pre-Session Summary")
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
@@ -451,21 +366,8 @@ struct SessionSetupView: View {
                         ? "Untitled"
                         : coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
-
-                let trimmedGoal = coordinator.sessionDraft.goal.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmedGoal.isEmpty {
-                    summaryRow(label: "Goal", value: trimmedGoal)
-                }
-
-                summaryRow(
-                    label: "Duration",
-                    value: "\(coordinator.sessionDraft.durationMinutes) minutes"
-                )
-                summaryRow(
-                    label: "Start Mode",
-                    value: "Immediate upon start"
-                )
-                summaryRow(label: "Strictness", value: coordinator.sessionDraft.strictness.title)
+                summaryRow(label: "Duration", value: "\(coordinator.sessionDraft.durationMinutes) minutes")
+                summaryRow(label: "Policy", value: activePolicy.preset.title)
                 summaryRow(
                     label: "Allowed Apps",
                     value: coordinator.sessionDraft.allowedApplications.isEmpty
@@ -475,7 +377,7 @@ struct SessionSetupView: View {
                 summaryRow(
                     label: "Allowed Websites",
                     value: coordinator.sessionDraft.allowedWebsites.isEmpty
-                        ? "None (all external sites blocked in built-in browser)"
+                        ? "None (all external sites blocked in Study Browser)"
                         : coordinator.sessionDraft.allowedWebsites.map(\.domain).joined(separator: ", ")
                 )
             }
@@ -499,7 +401,7 @@ struct SessionSetupView: View {
         CardContainer(padding: StudyLockSpacing.md) {
             DisclosureGroup(isExpanded: $showingDeveloperTesting) {
                 VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                    Text("Use shortened durations strictly for Phase 2 development testing of countdown, auto-completion, crash snapshots, and sleep/wake recovery. Production sessions always use the 5–720 minute configuration above.")
+                    Text("Shortened durations for testing countdown, restriction activation/deactivation, crash snapshots, and sleep/wake recovery.")
                         .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .padding(.top, StudyLockSpacing.xs)
@@ -513,7 +415,6 @@ struct SessionSetupView: View {
                             }
                             .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(!isEditable || !devOverrideValidationErrors.isEmpty)
-                            .accessibilityLabel("Start \(option.rawValue) second development test session")
                         }
                     }
                 }
@@ -552,89 +453,24 @@ struct SessionSetupView: View {
 
                     Spacer()
 
+                    if preflightStatusSummary.tone == .authorizationRequired {
+                        Button("Start Unrestricted Session") {
+                            coordinator.startExplicitlyUnrestrictedSession()
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                        .disabled(!isEditable || !validationErrors.isEmpty)
+                    }
+
                     Button {
                         coordinator.startSession()
                     } label: {
-                        Label("Start Study Session", systemImage: "lock.fill")
+                        Label("Start Study Session", systemImage: "play.fill")
                     }
                     .buttonStyle(PrimaryActionButtonStyle(tint: StudyLockTheme.activeEmerald))
                     .disabled(!isEditable || !validationErrors.isEmpty)
-                    .accessibilityLabel("Start Study Session")
                 }
             }
         }
-    }
-
-    private func quickAddAppButton(bundleID: String, name: String, path: String) -> some View {
-        Button(name) {
-            addAllowedApp(AllowedApplicationEntry(bundleIdentifier: bundleID, displayName: name, bundlePath: path))
-        }
-        .buttonStyle(.plain)
-        .font(StudyLockTypography.caption)
-        .padding(.horizontal, StudyLockSpacing.xs)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
-                .fill(StudyLockTheme.subtleSurface)
-        )
-        .disabled(!isEditable)
-    }
-
-    private func addAllowedApp(_ entry: AllowedApplicationEntry) {
-        guard !coordinator.sessionDraft.allowedApplications.contains(where: { $0.bundleIdentifier == entry.bundleIdentifier }) else {
-            return
-        }
-        coordinator.sessionDraft.allowedApplications.append(entry)
-    }
-
-    private func pickApplicationFromDisk() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Allowed Application"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-
-        guard panel.runModal() == .OK, let appURL = panel.url else { return }
-        let bundle = Bundle(url: appURL)
-        let bundleID = bundle?.bundleIdentifier ?? appURL.lastPathComponent
-        let displayName = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? appURL.deletingPathExtension().lastPathComponent
-        let knownBrowsers: Set<String> = [
-            "com.apple.Safari",
-            "com.google.Chrome",
-            "org.mozilla.firefox",
-            "company.thebrowser.Browser",
-            "com.brave.Browser",
-            "com.microsoft.edgemac",
-            "com.operasoftware.Opera",
-            "ai.perplexity.comet"
-        ]
-        let isBrowser = knownBrowsers.contains(bundleID) || displayName.lowercased().contains("comet")
-        addAllowedApp(AllowedApplicationEntry(bundleIdentifier: bundleID, displayName: displayName, bundlePath: appURL.path, isBrowser: isBrowser))
-    }
-
-    private func addWebsiteFromInput() {
-        let trimmed = newWebsiteDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        guard AllowedWebsiteEntry.isValidDomain(trimmed) else {
-            websiteValidationError = "Enter a valid domain such as leetcode.com or docs.github.com."
-            return
-        }
-        websiteValidationError = nil
-        addWebsite(domain: trimmed, includeSubdomains: includeSubdomains)
-        newWebsiteDomain = ""
-    }
-
-    private func addWebsite(domain: String, includeSubdomains: Bool) {
-        let normalized = AllowedWebsiteEntry.normalizeInputDomain(domain)
-        guard AllowedWebsiteEntry.isValidDomain(normalized) else { return }
-        guard !coordinator.sessionDraft.allowedWebsites.contains(where: { $0.domain == normalized }) else { return }
-        coordinator.sessionDraft.allowedWebsites.append(
-            AllowedWebsiteEntry(domain: normalized, includeSubdomains: includeSubdomains)
-        )
     }
 
     private func saveDraftAsPreset() {

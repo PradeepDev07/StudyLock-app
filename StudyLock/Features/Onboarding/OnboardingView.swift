@@ -22,7 +22,7 @@ struct OnboardingView: View {
                         .font(StudyLockTypography.pageTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
 
-                    Text("Personal macOS study focus and accountability built natively for Apple Silicon (Phase 2 Session Engine).")
+                    Text("Personal macOS study environment, controlled browser, and restriction engine built natively for Apple Silicon.")
                         .font(StudyLockTypography.body)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -31,19 +31,19 @@ struct OnboardingView: View {
 
                 VStack(spacing: StudyLockSpacing.md) {
                     featureCard(
-                        icon: "slider.horizontal.3",
-                        title: "Session Configuration & Presets (Available Now)",
-                        description: "Configure duration, study goals, allowed apps, and website allow-lists, and save custom presets locally."
-                    )
-                    featureCard(
-                        icon: "timer",
-                        title: "Session Locking & Recovery (Available Now)",
-                        description: "Timestamp-accurate countdown execution, sleep/wake recalculation, crash/restart recovery, and session history tracking."
+                        icon: "square.stack.3d.up",
+                        title: "Study Environments & Snapshots",
+                        description: "Configure allowed applications, normalized website allowlists, and restriction policies captured as immutable snapshots when sessions start."
                     )
                     featureCard(
                         icon: "globe",
-                        title: "Restricted Browser & App Guard (Phases 3–5)",
-                        description: "Built-in WKWebView domain allow-listing, Guardian exit protection, and App Guard arrive in Phases 3–5."
+                        title: "Controlled WKWebView Study Browser",
+                        description: "Browse permitted educational websites inside StudyLock with redirect, scheme, subframe, and popup enforcement."
+                    )
+                    featureCard(
+                        icon: "shield.lefthalf.filled",
+                        title: "Truthful macOS Restriction Engine",
+                        description: "Uses supported unsandboxed NSWorkspace App Guard, foreground kiosk presentation, and crash recovery while clearly reporting macOS API limits."
                     )
                 }
                 .frame(maxWidth: 620)

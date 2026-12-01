@@ -41,9 +41,20 @@ struct StudyLockApp: App {
             initError = combinedError
         }
 
+        let browserViewModel = StudyBrowserViewModel()
+        let restrictionEngine = RestrictionEngine(browserViewModel: browserViewModel)
         let persistenceService = SwiftDataSessionPersistenceService(modelContext: container.mainContext)
-        let engine = SessionEngine(persistenceService: persistenceService)
-        let appCoordinator = AppCoordinator(sessionEngine: engine)
+        let environmentRepository = SwiftDataStudyEnvironmentRepository(modelContext: container.mainContext)
+        let engine = SessionEngine(
+            persistenceService: persistenceService,
+            restrictionEngine: restrictionEngine
+        )
+        let appCoordinator = AppCoordinator(
+            sessionEngine: engine,
+            restrictionEngine: restrictionEngine,
+            browserViewModel: browserViewModel,
+            environmentRepository: environmentRepository
+        )
         appCoordinator.performLaunchRecovery()
 
         self.modelContainer = container
