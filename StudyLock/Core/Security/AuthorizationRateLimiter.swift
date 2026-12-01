@@ -95,9 +95,10 @@ final class AuthorizationRateLimiter {
         if let fileURL {
             self.fileURLProvider = { fileURL }
         } else {
+            let fileName = Self.defaultFileName
             self.fileURLProvider = {
                 let dir = try PersistenceContainer.resolveApplicationSupportDirectory()
-                return dir.appendingPathComponent(Self.defaultFileName, isDirectory: false)
+                return dir.appendingPathComponent(fileName, isDirectory: false)
             }
         }
         self.state = PersistedRateLimitState(

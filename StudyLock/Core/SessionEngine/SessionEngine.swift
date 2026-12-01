@@ -534,7 +534,7 @@ final class SessionEngine {
     }
 
     func resetUncertainSession(guardianOutcome: GuardianAuthorizationOutcome? = nil) throws {
-        guard let session = activeSession else {
+        guard activeSession != nil else {
             try retryPendingRestrictionCleanup()
             return
         }
