@@ -8,16 +8,21 @@ protocol ClockSource: Sendable {
     var bootSessionID: String? { get }
 }
 
-/// Production macOS clock source backed by `Date`, `CLOCK_CONTINUOUS_RAW`, and `kern.bootuuid`.
+/// Production macOS clock source backed by `Date`, `mach_continuous_time()` (advances across sleep), and `kern.bootuuid`.
 struct SystemClockSource: ClockSource {
     var now: Date {
         Date()
     }
 
     var continuousUptimeSeconds: TimeInterval? {
-        let nanoseconds = clock_gettime_nsec_np(CLOCK_CONTINUOUS_RAW)
-        guard nanoseconds > 0 else { return nil }
-        return TimeInterval(nanoseconds) / 1_000_000_000.0
+        var info = mach_timebase_info_data_t()
+        guard mach_timebase_info(&info) == KERN_SUCCESS, info.denom > 0 else {
+            return nil
+        }
+        let ticks = mach_continuous_time()
+        guard ticks > 0 else { return nil }
+        let nanoseconds = (Double(ticks) * Double(info.numer)) / Double(info.denom)
+        return nanoseconds / 1_000_000_000.0
     }
 
     var bootSessionID: String? {
@@ -43,7 +48,7 @@ struct SessionTimingEvaluation: Equatable, Sendable {
 }
 
 /// Pure timestamp-based timing evaluator.
-/// Uses same-boot `CLOCK_CONTINUOUS_RAW` when available (immune to sleep pauses and wall-clock tampering)
+/// Uses same-boot `mach_continuous_time()` when available (immune to sleep pauses and wall-clock tampering)
 /// and falls back to wall-clock timestamps across reboots or when continuous uptime is unavailable.
 enum SessionTimingCalculator {
     static func evaluate(

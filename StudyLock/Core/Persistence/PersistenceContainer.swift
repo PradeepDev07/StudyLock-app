@@ -3,8 +3,8 @@ import SwiftData
 
 @MainActor
 enum PersistenceContainer {
-    static let appSupportFolderName = "StudyLock"
-    static let storeFileName = "StudyLock.store"
+    nonisolated static let appSupportFolderName = "StudyLock"
+    nonisolated static let storeFileName = "StudyLock.store"
 
     static func makeContainer(inMemory: Bool = false, storeURL: URL? = nil) throws -> ModelContainer {
         let schema = Schema([
