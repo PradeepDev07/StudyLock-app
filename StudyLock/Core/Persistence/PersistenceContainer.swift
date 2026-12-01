@@ -6,7 +6,7 @@ enum PersistenceContainer {
     static let appSupportFolderName = "StudyLock"
     static let storeFileName = "StudyLock.store"
 
-    static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
+    static func makeContainer(inMemory: Bool = false, storeURL: URL? = nil) throws -> ModelContainer {
         let schema = Schema([
             SessionPreset.self,
             StudySessionRecord.self,
@@ -17,8 +17,17 @@ enum PersistenceContainer {
         if inMemory {
             configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         } else {
-            let storeURL = try resolveStoreURL()
-            configuration = ModelConfiguration(schema: schema, url: storeURL)
+            let resolvedURL: URL
+            if let storeURL {
+                let parentDirectory = storeURL.deletingLastPathComponent()
+                if !FileManager.default.fileExists(atPath: parentDirectory.path) {
+                    try FileManager.default.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
+                }
+                resolvedURL = storeURL
+            } else {
+                resolvedURL = try resolveStoreURL()
+            }
+            configuration = ModelConfiguration(schema: schema, url: resolvedURL)
         }
 
         return try ModelContainer(for: schema, configurations: [configuration])

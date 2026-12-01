@@ -53,10 +53,25 @@ struct AllowedWebsiteEntry: Codable, Hashable, Sendable, Identifiable {
         }
         return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
+
+    static func isValidDomain(_ raw: String) -> Bool {
+        let normalized = normalizeInputDomain(raw)
+        guard !normalized.isEmpty, normalized.contains(".") else { return false }
+        let labels = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2 else { return false }
+        let allowedChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
+        return labels.allSatisfy { label in
+            !label.isEmpty
+                && !label.hasPrefix("-")
+                && !label.hasSuffix("-")
+                && label.unicodeScalars.allSatisfy { allowedChars.contains($0) }
+        }
+    }
 }
 
 struct SessionConfigurationDraft: Codable, Hashable, Sendable {
     var name: String
+    var goal: String
     var durationMinutes: Int
     var hasScheduledStart: Bool
     var scheduledStartAt: Date
@@ -70,6 +85,7 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
 
     init(
         name: String = "Focused Study Session",
+        goal: String = "",
         durationMinutes: Int = 60,
         hasScheduledStart: Bool = false,
         scheduledStartAt: Date = Date().addingTimeInterval(300),
@@ -79,6 +95,7 @@ struct SessionConfigurationDraft: Codable, Hashable, Sendable {
         sourcePresetName: String? = nil
     ) {
         self.name = name
+        self.goal = goal
         self.durationMinutes = durationMinutes
         self.hasScheduledStart = hasScheduledStart
         self.scheduledStartAt = scheduledStartAt

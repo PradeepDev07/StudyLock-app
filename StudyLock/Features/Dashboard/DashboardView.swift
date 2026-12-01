@@ -5,12 +5,14 @@ struct DashboardView: View {
     @Bindable var coordinator: AppCoordinator
     @Query(sort: \SessionPreset.createdAt) private var presets: [SessionPreset]
     @Query(sort: \StudySessionRecord.createdAt, order: .reverse) private var sessions: [StudySessionRecord]
+    @Query private var preferencesList: [AppPreferences]
 
     private var todayStudyMinutes: Int {
         let calendar = Calendar.current
-        let todaySessions = sessions.filter {
-            guard let startedAt = $0.startedAt else { return false }
-            return calendar.isDateInToday(startedAt)
+        let todaySessions = sessions.filter { session in
+            guard let startedAt = session.startedAt else { return false }
+            let isCompleted = session.state == .unlocked || session.state == .expired || session.endedAt != nil
+            return isCompleted && calendar.isDateInToday(startedAt)
         }
         let totalSeconds = todaySessions.reduce(0.0) { $0 + $1.actualFocusedSeconds }
         return Int(totalSeconds / 60)
@@ -43,7 +45,7 @@ struct DashboardView: View {
             Spacer()
 
             Button {
-                coordinator.openNewSession()
+                coordinator.openNewSession(preferences: preferencesList.first)
             } label: {
                 Label("New Study Session", systemImage: "plus")
             }
@@ -143,6 +145,7 @@ struct DashboardView: View {
                                     coordinator.openNewSession(from: preset)
                                 }
                                 .buttonStyle(SecondaryActionButtonStyle())
+                                .disabled(!coordinator.currentState.isConfigurationEditable)
                             }
                         }
                     }
@@ -164,7 +167,7 @@ struct DashboardView: View {
                         message: "Configure a new session or pick a preset above. Active timer execution and session history logging arrive in Phase 2.",
                         systemImage: "clock.badge.checkmark",
                         actionTitle: "Configure Session",
-                        action: { coordinator.openNewSession() }
+                        action: { coordinator.openNewSession(preferences: preferencesList.first) }
                     )
                 } else {
                     VStack(spacing: StudyLockSpacing.xs) {

@@ -25,7 +25,6 @@ struct RootContainerView: View {
         Group {
             if let preferences, !preferences.hasCompletedOnboarding {
                 OnboardingView(
-                    preferences: preferences,
                     onComplete: {
                         coordinator.completeOnboarding(preferences: preferences, context: modelContext)
                     }
@@ -36,6 +35,9 @@ struct RootContainerView: View {
         }
         .preferredColorScheme(colorSchemeOverride)
         .background(StudyLockTheme.canvasBackground)
+        .onChange(of: coordinator.selectedSection) { _, newValue in
+            coordinator.handleSectionSelectionChanged(to: newValue)
+        }
         .alert(
             "Storage Initialization Notice",
             isPresented: Binding(
@@ -48,6 +50,19 @@ struct RootContainerView: View {
             }
         } message: {
             Text(startupError ?? "")
+        }
+        .alert(
+            "Action Failed",
+            isPresented: Binding(
+                get: { coordinator.lastErrorMessage != nil },
+                set: { if !$0 { coordinator.lastErrorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                coordinator.lastErrorMessage = nil
+            }
+        } message: {
+            Text(coordinator.lastErrorMessage ?? "")
         }
         .alert("Quit Blocked While Locked", isPresented: $coordinator.showingQuitBlockedNotice) {
             Button("OK", role: .cancel) {}

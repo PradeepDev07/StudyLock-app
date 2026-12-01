@@ -9,6 +9,8 @@ struct SessionSetupView: View {
 
     @State private var newWebsiteDomain = ""
     @State private var includeSubdomains = true
+    @State private var websiteValidationError: String?
+    @State private var customDurationText = ""
     @State private var customPresetSavedNotice: String?
     @State private var phaseNoticeVisible = false
 
@@ -18,8 +20,23 @@ struct SessionSetupView: View {
         coordinator.currentState.isConfigurationEditable
     }
 
+    private var customDurationParseError: String? {
+        let trimmed = customDurationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Duration must be between \(SessionConfigurationDraft.minimumDurationMinutes) and \(SessionConfigurationDraft.maximumDurationMinutes) minutes."
+        }
+        guard Int(trimmed) != nil else {
+            return "Custom duration must be a whole number of minutes."
+        }
+        return nil
+    }
+
     private var validationErrors: [String] {
-        coordinator.sessionDraft.validationErrors()
+        var errors = coordinator.sessionDraft.validationErrors()
+        if let parseError = customDurationParseError {
+            errors.append(parseError)
+        }
+        return errors
     }
 
     var body: some View {
@@ -45,7 +62,23 @@ struct SessionSetupView: View {
 
             allowedWebsitesCard
 
+            sessionSummaryCard
+
             actionFooterCard
+        }
+        .onAppear {
+            customDurationText = "\(coordinator.sessionDraft.durationMinutes)"
+        }
+        .onChange(of: coordinator.sessionDraft.durationMinutes) { _, newValue in
+            let expected = "\(newValue)"
+            if Int(customDurationText.trimmingCharacters(in: .whitespacesAndNewlines)) != newValue {
+                customDurationText = expected
+            }
+        }
+        .onChange(of: coordinator.sessionDraft.hasScheduledStart) { _, isEnabled in
+            if isEnabled && coordinator.sessionDraft.scheduledStartAt <= Date() {
+                coordinator.sessionDraft.scheduledStartAt = Date().addingTimeInterval(300)
+            }
         }
         .alert(
             "Preset Saved",
@@ -108,6 +141,15 @@ struct SessionSetupView: View {
                         .disabled(!isEditable)
                 }
 
+                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+                    Text("Session Goal (Optional)")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                    TextField("e.g., Complete 4 medium graph problems without external tabs", text: $coordinator.sessionDraft.goal)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(!isEditable)
+                }
+
                 VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
                     Text("Duration")
                         .font(StudyLockTypography.caption)
@@ -118,6 +160,7 @@ struct SessionSetupView: View {
                             let selected = coordinator.sessionDraft.durationMinutes == minutes
                             Button("\(minutes) min") {
                                 coordinator.sessionDraft.durationMinutes = minutes
+                                customDurationText = "\(minutes)"
                             }
                             .buttonStyle(.plain)
                             .font(StudyLockTypography.bodyMedium)
@@ -133,14 +176,31 @@ struct SessionSetupView: View {
 
                         Spacer()
 
-                        Stepper(
-                            "Custom: \(coordinator.sessionDraft.durationMinutes) min",
-                            value: $coordinator.sessionDraft.durationMinutes,
-                            in: SessionConfigurationDraft.minimumDurationMinutes...SessionConfigurationDraft.maximumDurationMinutes,
-                            step: 5
-                        )
-                        .font(StudyLockTypography.bodyMedium)
-                        .disabled(!isEditable)
+                        HStack(spacing: StudyLockSpacing.xs) {
+                            Text("Custom (min):")
+                                .font(StudyLockTypography.caption)
+                                .foregroundStyle(StudyLockTheme.secondaryText)
+
+                            TextField("60", text: $customDurationText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 68)
+                                .disabled(!isEditable)
+                                .onChange(of: customDurationText) { _, newText in
+                                    let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let parsed = Int(trimmed) {
+                                        coordinator.sessionDraft.durationMinutes = parsed
+                                    }
+                                }
+
+                            Stepper(
+                                "",
+                                value: $coordinator.sessionDraft.durationMinutes,
+                                in: SessionConfigurationDraft.minimumDurationMinutes...SessionConfigurationDraft.maximumDurationMinutes,
+                                step: 5
+                            )
+                            .labelsHidden()
+                            .disabled(!isEditable)
+                        }
                     }
                 }
 
@@ -307,6 +367,9 @@ struct SessionSetupView: View {
                     TextField("Enter domain (e.g., leetcode.com)", text: $newWebsiteDomain)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!isEditable)
+                        .onChange(of: newWebsiteDomain) { _, _ in
+                            websiteValidationError = nil
+                        }
                         .onSubmit(addWebsiteFromInput)
 
                     Toggle("Include subdomains", isOn: $includeSubdomains)
@@ -316,7 +379,13 @@ struct SessionSetupView: View {
 
                     Button("Add Domain", action: addWebsiteFromInput)
                         .buttonStyle(SecondaryActionButtonStyle())
-                        .disabled(!isEditable || AllowedWebsiteEntry.normalizeInputDomain(newWebsiteDomain).isEmpty)
+                        .disabled(!isEditable || !AllowedWebsiteEntry.isValidDomain(newWebsiteDomain))
+                }
+
+                if let websiteValidationError {
+                    Label(websiteValidationError, systemImage: "exclamationmark.circle.fill")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.dangerCrimson)
                 }
 
                 HStack(spacing: StudyLockSpacing.xs) {
@@ -373,6 +442,65 @@ struct SessionSetupView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var sessionSummaryCard: some View {
+        CardContainer {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                Text("Session Summary")
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+
+                summaryRow(
+                    label: "Session",
+                    value: coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "Untitled"
+                        : coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+
+                let trimmedGoal = coordinator.sessionDraft.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedGoal.isEmpty {
+                    summaryRow(label: "Goal", value: trimmedGoal)
+                }
+
+                summaryRow(
+                    label: "Duration",
+                    value: "\(coordinator.sessionDraft.durationMinutes) minutes"
+                )
+                summaryRow(
+                    label: "Start Mode",
+                    value: coordinator.sessionDraft.hasScheduledStart
+                        ? "Scheduled: \(coordinator.sessionDraft.scheduledStartAt.formatted(date: .abbreviated, time: .shortened))"
+                        : "Immediate upon start"
+                )
+                summaryRow(label: "Strictness", value: coordinator.sessionDraft.strictness.title)
+                summaryRow(
+                    label: "Allowed Apps",
+                    value: coordinator.sessionDraft.allowedApplications.isEmpty
+                        ? "StudyLock only"
+                        : coordinator.sessionDraft.allowedApplications.map(\.displayName).joined(separator: ", ")
+                )
+                summaryRow(
+                    label: "Allowed Websites",
+                    value: coordinator.sessionDraft.allowedWebsites.isEmpty
+                        ? "None (all external sites blocked in built-in browser)"
+                        : coordinator.sessionDraft.allowedWebsites.map(\.domain).joined(separator: ", ")
+                )
+            }
+        }
+    }
+
+    private func summaryRow(label: String, value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label)
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .frame(width: 120, alignment: .leading)
+            Text(value)
+                .font(StudyLockTypography.bodyMedium)
+                .foregroundStyle(StudyLockTheme.primaryText)
+            Spacer()
         }
     }
 
@@ -460,13 +588,20 @@ struct SessionSetupView: View {
     }
 
     private func addWebsiteFromInput() {
-        addWebsite(domain: newWebsiteDomain, includeSubdomains: includeSubdomains)
+        let trimmed = newWebsiteDomain.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard AllowedWebsiteEntry.isValidDomain(trimmed) else {
+            websiteValidationError = "Enter a valid domain such as leetcode.com or docs.github.com."
+            return
+        }
+        websiteValidationError = nil
+        addWebsite(domain: trimmed, includeSubdomains: includeSubdomains)
         newWebsiteDomain = ""
     }
 
     private func addWebsite(domain: String, includeSubdomains: Bool) {
         let normalized = AllowedWebsiteEntry.normalizeInputDomain(domain)
-        guard !normalized.isEmpty else { return }
+        guard AllowedWebsiteEntry.isValidDomain(normalized) else { return }
         guard !coordinator.sessionDraft.allowedWebsites.contains(where: { $0.domain == normalized }) else { return }
         coordinator.sessionDraft.allowedWebsites.append(
             AllowedWebsiteEntry(domain: normalized, includeSubdomains: includeSubdomains)
@@ -475,11 +610,14 @@ struct SessionSetupView: View {
 
     private func saveDraftAsPreset() {
         let trimmedName = coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
+        guard !trimmedName.isEmpty, validationErrors.isEmpty else { return }
 
+        let trimmedGoal = coordinator.sessionDraft.goal.trimmingCharacters(in: .whitespacesAndNewlines)
         let preset = SessionPreset(
             name: trimmedName,
-            summary: "Custom preset (\(coordinator.sessionDraft.durationMinutes) min, \(coordinator.sessionDraft.strictness.shortLabel))",
+            summary: trimmedGoal.isEmpty
+                ? "Custom preset (\(coordinator.sessionDraft.durationMinutes) min, \(coordinator.sessionDraft.strictness.shortLabel))"
+                : trimmedGoal,
             durationMinutes: coordinator.sessionDraft.durationMinutes,
             strictness: coordinator.sessionDraft.strictness,
             isBuiltIn: false,
@@ -487,7 +625,9 @@ struct SessionSetupView: View {
             allowedWebsites: coordinator.sessionDraft.allowedWebsites
         )
         modelContext.insert(preset)
-        try? modelContext.save()
-        customPresetSavedNotice = "Saved '\(trimmedName)' to Presets."
+        coordinator.saveContext(modelContext)
+        if coordinator.lastErrorMessage == nil {
+            customPresetSavedNotice = "Saved '\(trimmedName)' to Presets."
+        }
     }
 }

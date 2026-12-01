@@ -52,7 +52,7 @@ struct SettingsView: View {
                         set: { newValue in
                             preferences.preferredAppearance = newValue
                             preferences.updatedAt = Date()
-                            try? modelContext.save()
+                            coordinator.saveContext(modelContext)
                         }
                     )) {
                         ForEach(AppearancePreference.allCases) { option in
@@ -65,19 +65,76 @@ struct SettingsView: View {
 
                 Divider()
 
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default Session Duration")
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Text("Used when starting a custom session from the Dashboard.")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.secondaryText)
+                    }
+                    Spacer()
+                    Stepper(
+                        "\(preferences.defaultDurationMinutes) min",
+                        value: Binding(
+                            get: { preferences.defaultDurationMinutes },
+                            set: { newValue in
+                                preferences.defaultDurationMinutes = newValue
+                                preferences.updatedAt = Date()
+                                coordinator.saveContext(modelContext)
+                            }
+                        ),
+                        in: SessionConfigurationDraft.minimumDurationMinutes...SessionConfigurationDraft.maximumDurationMinutes,
+                        step: 5
+                    )
+                    .disabled(!isEditable)
+                }
+
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default Strictness Profile")
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Text("Applied to newly created custom sessions.")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.secondaryText)
+                    }
+                    Spacer()
+                    Picker("Default Strictness", selection: Binding(
+                        get: { preferences.defaultStrictness },
+                        set: { newValue in
+                            preferences.defaultStrictness = newValue
+                            preferences.updatedAt = Date()
+                            coordinator.saveContext(modelContext)
+                        }
+                    )) {
+                        ForEach(StrictnessLevel.allCases) { level in
+                            Text(level.shortLabel).tag(level)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                    .disabled(!isEditable)
+                }
+
+                Divider()
+
                 Toggle(isOn: Binding(
                     get: { preferences.blockExternalBrowsersByDefault },
                     set: { newValue in
                         preferences.blockExternalBrowsersByDefault = newValue
                         preferences.updatedAt = Date()
-                        try? modelContext.save()
+                        coordinator.saveContext(modelContext)
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Block External Browsers by Default")
+                        Text("Block External Browsers by Default (Enforced in Phase 5)")
                             .font(StudyLockTypography.bodyMedium)
                             .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Disallow Safari, Chrome, Firefox, Arc, Brave, Edge, and Comet during sessions unless explicitly added.")
+                        Text("Saved preference for Phase 5 App Guard: disallow Safari, Chrome, Firefox, Arc, Brave, Edge, and Comet unless explicitly added.")
                             .font(StudyLockTypography.caption)
                             .foregroundStyle(StudyLockTheme.secondaryText)
                     }
@@ -99,7 +156,7 @@ struct SettingsView: View {
                     Button("Show Onboarding") {
                         preferences.hasCompletedOnboarding = false
                         preferences.updatedAt = Date()
-                        try? modelContext.save()
+                        coordinator.saveContext(modelContext)
                     }
                     .buttonStyle(SecondaryActionButtonStyle())
                     .disabled(!isEditable)

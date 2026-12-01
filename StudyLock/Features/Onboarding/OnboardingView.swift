@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct OnboardingView: View {
-    let preferences: AppPreferences
     let onComplete: () -> Void
 
     var body: some View {
@@ -23,7 +22,7 @@ struct OnboardingView: View {
                         .font(StudyLockTypography.pageTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
 
-                    Text("Personal macOS study focus and accountability built natively for Apple Silicon.")
+                    Text("Personal macOS study focus and accountability built natively for Apple Silicon (Phase 1 Foundation).")
                         .font(StudyLockTypography.body)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .multilineTextAlignment(.center)
@@ -32,19 +31,19 @@ struct OnboardingView: View {
 
                 VStack(spacing: StudyLockSpacing.md) {
                     featureCard(
+                        icon: "slider.horizontal.3",
+                        title: "Session Configuration & Presets (Available Now)",
+                        description: "Configure duration, study goals, allowed apps, and website allow-lists, and save custom presets locally."
+                    )
+                    featureCard(
                         icon: "timer",
-                        title: "Reliable Session Locking",
-                        description: "Configure duration, allowed apps, and allowed study domains before starting. Configuration locks once active."
+                        title: "Session Locking & Recovery (Phase 2)",
+                        description: "Live countdown execution, crash/sleep recovery, and session history tracking will arrive in Phase 2."
                     )
                     featureCard(
                         icon: "globe",
-                        title: "Built-in Restricted Browser",
-                        description: "Study websites open inside StudyLock's WebKit allow-list browser, validating navigations, redirects, and popups."
-                    )
-                    featureCard(
-                        icon: "shield.lefthalf.filled",
-                        title: "Layered macOS Enforcement",
-                        description: "Uses unsandboxed App Guard and Guardian exit controls. For strict OS-level separation, pair with a Standard macOS study account."
+                        title: "Restricted Browser & App Guard (Phases 3–5)",
+                        description: "Built-in WKWebView domain allow-listing, Guardian exit protection, and App Guard arrive in Phases 3–5."
                     )
                 }
                 .frame(maxWidth: 620)

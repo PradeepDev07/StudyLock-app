@@ -56,6 +56,7 @@ final class SessionPreset {
     func toDraft() -> SessionConfigurationDraft {
         SessionConfigurationDraft(
             name: name,
+            goal: summary,
             durationMinutes: durationMinutes,
             hasScheduledStart: false,
             scheduledStartAt: Date().addingTimeInterval(300),
@@ -67,10 +68,22 @@ final class SessionPreset {
     }
 }
 
+enum SessionRecordValidationError: Error, Equatable, LocalizedError, Sendable {
+    case invalidConfiguration([String])
+
+    var errorDescription: String? {
+        switch self {
+        case let .invalidConfiguration(errors):
+            errors.joined(separator: " ")
+        }
+    }
+}
+
 @Model
 final class StudySessionRecord {
     @Attribute(.unique) var sessionID: UUID
     var name: String
+    var goal: String
     var presetName: String?
     var durationSeconds: TimeInterval
     var strictnessRaw: String
@@ -87,10 +100,11 @@ final class StudySessionRecord {
     init(
         sessionID: UUID = UUID(),
         name: String,
+        goal: String = "",
         presetName: String? = nil,
-        durationSeconds: TimeInterval,
-        strictness: StrictnessLevel,
-        state: SessionState,
+        durationSeconds: TimeInterval = TimeInterval(SessionConfigurationDraft.minimumDurationMinutes * 60),
+        strictness: StrictnessLevel = .standardMultiApp,
+        state: SessionState = .idle,
         scheduledStartAt: Date? = nil,
         startedAt: Date? = nil,
         scheduledEndAt: Date? = nil,
@@ -102,8 +116,9 @@ final class StudySessionRecord {
     ) {
         self.sessionID = sessionID
         self.name = name
+        self.goal = goal
         self.presetName = presetName
-        self.durationSeconds = durationSeconds
+        self.durationSeconds = max(0, durationSeconds)
         self.strictnessRaw = strictness.rawValue
         self.stateRaw = state.rawValue
         self.scheduledStartAt = scheduledStartAt
@@ -114,6 +129,30 @@ final class StudySessionRecord {
         self.allowedApplicationsData = CodableDataHelper.encode(allowedApplications)
         self.allowedWebsitesData = CodableDataHelper.encode(allowedWebsites)
         self.createdAt = createdAt
+    }
+
+    static func create(
+        from draft: SessionConfigurationDraft,
+        state: SessionState = .idle,
+        now: Date = Date()
+    ) throws -> StudySessionRecord {
+        let errors = draft.validationErrors(now: now)
+        guard errors.isEmpty else {
+            throw SessionRecordValidationError.invalidConfiguration(errors)
+        }
+
+        return StudySessionRecord(
+            name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            goal: draft.goal.trimmingCharacters(in: .whitespacesAndNewlines),
+            presetName: draft.sourcePresetName,
+            durationSeconds: TimeInterval(draft.durationMinutes * 60),
+            strictness: draft.strictness,
+            state: state,
+            scheduledStartAt: draft.hasScheduledStart ? draft.scheduledStartAt : nil,
+            allowedApplications: draft.allowedApplications,
+            allowedWebsites: draft.allowedWebsites,
+            createdAt: now
+        )
     }
 
     var strictness: StrictnessLevel {
@@ -142,9 +181,22 @@ final class StudySessionRecord {
     }
 
     var actualFocusedSeconds: TimeInterval {
-        guard let startedAt else { return 0 }
-        let finish = endedAt ?? scheduledEndAt ?? startedAt
-        return max(0, min(durationSeconds, finish.timeIntervalSince(startedAt)))
+        actualFocusedSeconds(asOf: Date())
+    }
+
+    func actualFocusedSeconds(asOf now: Date) -> TimeInterval {
+        guard let startedAt, durationSeconds > 0 else { return 0 }
+        if let endedAt {
+            return max(0, min(durationSeconds, endedAt.timeIntervalSince(startedAt)))
+        }
+        switch state {
+        case .activeLocked, .guardianAuth:
+            return max(0, min(durationSeconds, now.timeIntervalSince(startedAt)))
+        case .expired:
+            return durationSeconds
+        case .idle, .configuring, .starting, .unlocked:
+            return 0
+        }
     }
 }
 

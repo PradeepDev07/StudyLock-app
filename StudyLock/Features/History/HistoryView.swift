@@ -33,7 +33,7 @@ struct HistoryView: View {
                                 StatusBadge(title: session.state.displayTitle, systemImage: "clock", tone: .neutral)
                             }
                             .padding(.vertical, StudyLockSpacing.xxs)
-                            if session.id != sessions.last?.id {
+                            if session.sessionID != sessions.last?.sessionID {
                                 Divider()
                             }
                         }

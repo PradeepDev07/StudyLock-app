@@ -52,30 +52,71 @@ final class AppCoordinator {
         stateMachine.currentState.isLocked
     }
 
-    func openNewSession(from preset: SessionPreset? = nil) {
+    func openNewSession(from preset: SessionPreset? = nil, preferences: AppPreferences? = nil) {
         guard stateMachine.currentState.isConfigurationEditable else { return }
 
         if let preset {
             sessionDraft = preset.toDraft()
         } else {
-            sessionDraft = SessionConfigurationDraft()
+            let clampedDuration = min(
+                SessionConfigurationDraft.maximumDurationMinutes,
+                max(
+                    SessionConfigurationDraft.minimumDurationMinutes,
+                    preferences?.defaultDurationMinutes ?? 60
+                )
+            )
+            sessionDraft = SessionConfigurationDraft(
+                durationMinutes: clampedDuration,
+                strictness: preferences?.defaultStrictness ?? .standardMultiApp
+            )
         }
 
-        if stateMachine.currentState == .idle || stateMachine.currentState == .unlocked {
-            try? stateMachine.transition(to: .configuring, reason: "Opened session setup")
-        }
+        enterConfiguringState(reason: "Opened session setup")
         selectedSection = .sessionSetup
     }
 
+    func handleSectionSelectionChanged(to section: AppNavigationSection) {
+        if section == .sessionSetup {
+            enterConfiguringState(reason: "Selected session setup")
+        }
+    }
+
     func cancelConfiguration() {
-        guard stateMachine.currentState == .configuring else { return }
-        try? stateMachine.transition(to: .idle, reason: "Cancelled configuration")
+        guard stateMachine.currentState.isConfigurationEditable else { return }
+        if stateMachine.currentState == .configuring {
+            performTransition(to: .idle, reason: "Cancelled configuration")
+        }
+        sessionDraft = SessionConfigurationDraft()
         selectedSection = .dashboard
     }
 
     func completeOnboarding(preferences: AppPreferences?, context: ModelContext) {
         preferences?.hasCompletedOnboarding = true
         preferences?.updatedAt = Date()
-        try? context.save()
+        saveContext(context)
+    }
+
+    func saveContext(_ context: ModelContext) {
+        do {
+            try context.save()
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func enterConfiguringState(reason: String) {
+        if stateMachine.currentState == .idle || stateMachine.currentState == .unlocked {
+            performTransition(to: .configuring, reason: reason)
+        }
+    }
+
+    private func performTransition(to nextState: SessionState, reason: String) {
+        do {
+            _ = try stateMachine.transition(to: nextState, reason: reason)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
     }
 }

@@ -85,7 +85,7 @@ struct PresetsOverviewView: View {
                                 if !preset.isBuiltIn {
                                     Button(role: .destructive) {
                                         modelContext.delete(preset)
-                                        try? modelContext.save()
+                                        coordinator.saveContext(modelContext)
                                     } label: {
                                         Image(systemName: "trash")
                                     }
@@ -111,6 +111,6 @@ struct PresetsOverviewView: View {
             allowedWebsites: preset.allowedWebsites
         )
         modelContext.insert(copy)
-        try? modelContext.save()
+        coordinator.saveContext(modelContext)
     }
 }

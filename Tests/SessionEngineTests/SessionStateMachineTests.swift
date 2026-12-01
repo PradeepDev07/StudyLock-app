@@ -83,4 +83,59 @@ final class SessionStateMachineTests: XCTestCase {
         XCTAssertThrowsError(try expiredMachine.transition(to: .activeLocked))
         XCTAssertThrowsError(try expiredMachine.transition(to: .configuring))
     }
+
+    func testInvalidTransitionsMatrixAcrossAllStates() {
+        for state in SessionState.allCases {
+            let allowed = SessionStateMachine.allowedTransitions[state] ?? []
+            for target in SessionState.allCases where !allowed.contains(target) {
+                var machine = SessionStateMachine(initialState: state)
+                XCTAssertThrowsError(
+                    try machine.transition(to: target, reason: "Matrix check", guardianVerified: true),
+                    "Expected transition \(state.rawValue) -> \(target.rawValue) to fail"
+                ) { error in
+                    XCTAssertEqual(error as? SessionTransitionError, .invalidTransition(from: state, to: target))
+                }
+                XCTAssertEqual(machine.currentState, state)
+                XCTAssertTrue(machine.history.isEmpty)
+            }
+        }
+    }
+
+    func testConfigurationCancellationAndRestartFromUnlocked() throws {
+        var machine = SessionStateMachine()
+        try machine.transition(to: .configuring, reason: "Opened setup")
+        try machine.transition(to: .idle, reason: "Cancelled setup")
+        XCTAssertEqual(machine.currentState, .idle)
+
+        try machine.transition(to: .starting, reason: "Direct start")
+        try machine.transition(to: .configuring, reason: "Backed out before lock")
+        XCTAssertEqual(machine.currentState, .configuring)
+
+        try machine.transition(to: .starting, reason: "Confirmed start")
+        try machine.transition(to: .activeLocked, reason: "Locked")
+        try machine.transition(to: .expired, reason: "Completed")
+        try machine.transition(to: .unlocked, reason: "Finished")
+        try machine.transition(to: .configuring, reason: "Start another session")
+        XCTAssertEqual(machine.currentState, .configuring)
+    }
+
+    func testRecoveryStateInitializationAndCompletion() throws {
+        let recoveryDate = Date(timeIntervalSince1970: 1_700_001_000)
+        var recoveredActive = SessionStateMachine(initialState: .activeLocked)
+        XCTAssertTrue(recoveredActive.currentState.isLocked)
+        XCTAssertFalse(recoveredActive.currentState.isConfigurationEditable)
+
+        let expiredRecord = try recoveredActive.transition(
+            to: .expired,
+            reason: "Recovered expired session",
+            at: recoveryDate
+        )
+        XCTAssertEqual(expiredRecord.from, .activeLocked)
+        XCTAssertEqual(expiredRecord.to, .expired)
+        XCTAssertEqual(expiredRecord.timestamp, recoveryDate)
+
+        try recoveredActive.transition(to: .unlocked, reason: "Acknowledged", at: recoveryDate.addingTimeInterval(5))
+        XCTAssertEqual(recoveredActive.currentState, .unlocked)
+        XCTAssertEqual(recoveredActive.history.count, 2)
+    }
 }
