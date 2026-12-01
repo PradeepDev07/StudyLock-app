@@ -89,7 +89,8 @@ final class SessionIntegrityRecoveryAndWatchdogTests: XCTestCase {
         // Tamper with active_session.json on disk (change durationSeconds while keeping valid JSON)
         let rawJSON = try String(contentsOf: snapshotURL, encoding: .utf8)
         let tamperedJSON = rawJSON.replacingOccurrences(of: "\"durationSeconds\" : 1800", with: "\"durationSeconds\" : 10")
-        try tamperedJSON.write(to: snapshotURL, encoding: .utf8)
+        XCTAssertNotEqual(tamperedJSON, rawJSON)
+        try tamperedJSON.write(to: snapshotURL, atomically: true, encoding: .utf8)
 
         if case .integrityFailed = snapshotStore.loadAndValidate(at: clock.now, clock: clock) {
             // Expected detection

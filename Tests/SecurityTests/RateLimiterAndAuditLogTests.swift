@@ -101,7 +101,8 @@ final class RateLimiterAndAuditLogTests: XCTestCase {
         // Tamper with an event's safeContext on disk -> chain verification catches tampering
         let tamperedText = rawAuditText.replacingOccurrences(of: "Guardian password rotated.", with: "Tampered")
             .replacingOccurrences(of: "PBKDF2-HMAC-SHA256", with: "TAMPERED-CONTEXT")
-        try tamperedText.write(to: auditURL, encoding: .utf8)
+        XCTAssertNotEqual(tamperedText, rawAuditText)
+        try tamperedText.write(to: auditURL, atomically: true, encoding: .utf8)
         let tamperedReload = SecurityAuditLog(integrityService: integrity, clock: clock, fileURL: auditURL)
         XCTAssertFalse(tamperedReload.chainStatus.isHealthy)
     }
