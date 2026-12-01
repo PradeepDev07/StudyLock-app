@@ -696,6 +696,9 @@ final class SessionEngine {
             return expireRecoveredRecord(record)
         }
 
+        let anchoredContinuousSeconds = continuousSeconds ?? clock.continuousUptimeSeconds.map { $0 - eval.elapsedSeconds }
+        let anchoredBootID = bootSessionID ?? clock.bootSessionID
+
         let snapshot = ActiveSessionSnapshot(
             sessionID: record.sessionID,
             name: record.name,
@@ -706,8 +709,8 @@ final class SessionEngine {
             startedAt: startedAt,
             plannedEndAt: plannedEnd,
             lastPersistedAt: clock.now,
-            startedContinuousSeconds: continuousSeconds ?? clock.continuousUptimeSeconds,
-            bootSessionID: bootSessionID ?? clock.bootSessionID
+            startedContinuousSeconds: anchoredContinuousSeconds,
+            bootSessionID: anchoredBootID
         )
         var snapshotWarning: String?
         do {
