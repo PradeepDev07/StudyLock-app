@@ -511,6 +511,10 @@ final class SessionEngineLifecycleTests: XCTestCase {
             from: SessionConfigurationDraft(name: "Second Termination Check", durationMinutes: 10),
             durationSecondsOverride: 60
         )
+        // Resign active notification dispatches cleanly without terminating active session
+        appCenter.post(name: NSApplication.didResignActiveNotification, object: nil)
+        XCTAssertTrue(engine.hasActiveSession)
+
         clock.advance(seconds: 10)
         let firstTerminateTimestamp = clock.now
         appCenter.post(name: NSApplication.willTerminateNotification, object: nil)

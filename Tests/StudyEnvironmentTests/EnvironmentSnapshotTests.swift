@@ -121,5 +121,36 @@ final class EnvironmentSnapshotTests: XCTestCase {
         XCTAssertThrowsError(try EnvironmentSnapshot.decodeJSON(futureVersionJSON)) { err in
             XCTAssertEqual(err as? EnvironmentSnapshotError, .unsupportedSchemaVersion(99))
         }
+
+        // Legacy v1 ActiveSessionSnapshot JSON migrates/validates cleanly under v2 store.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockLegacySnapshotTests-\(UUID().uuidString)", isDirectory: true)
+        let legacyURL = tempDir.appendingPathComponent("active_session.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let legacyV1JSON = Data("""
+        {
+          "schemaVersion": 1,
+          "sessionID": "\(UUID().uuidString)",
+          "name": "Legacy Phase 2 Session",
+          "goal": "",
+          "durationSeconds": 1800,
+          "strictness": "standardMultiApp",
+          "state": "ACTIVE_LOCKED",
+          "startedAt": "2023-11-14T22:13:20Z",
+          "plannedEndAt": "2023-11-14T22:43:20Z",
+          "lastPersistedAt": "2023-11-14T22:13:20Z"
+        }
+        """.utf8)
+        try legacyV1JSON.write(to: legacyURL, options: [.atomic])
+        let store = ActiveSessionSnapshotStore(fileURL: legacyURL)
+        let loaded = store.loadAndValidate(at: start.addingTimeInterval(300), clock: MockClockSource(now: start.addingTimeInterval(300)))
+        guard case let .validActive(migrated) = loaded else {
+            return XCTFail("Expected legacy v1 snapshot to load cleanly, got \(loaded)")
+        }
+        XCTAssertEqual(migrated.name, "Legacy Phase 2 Session")
+        XCTAssertNil(migrated.environmentSnapshot)
     }
 }

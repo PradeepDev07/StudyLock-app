@@ -56,7 +56,7 @@ struct EnvironmentSnapshot: Codable, Equatable, Sendable {
         self.restrictionPolicy = restrictionPolicy
         self.browserSettings = browserSettings
         self.capabilitiesAtCapture = capabilitiesAtCapture
-        self.capturedAt = capturedAt
+        self.capturedAt = Date(timeIntervalSince1970: floor(capturedAt.timeIntervalSince1970))
     }
 
     static func capture(
