@@ -72,8 +72,8 @@ schemes:
       config: Debug
     test:
       config: Debug
-      testTargets:
-        - StudyLockTests
+      targets:
+        - name: StudyLockTests
     profile:
       config: Release
     analyze:
