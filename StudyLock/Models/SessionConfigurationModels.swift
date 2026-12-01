@@ -1,0 +1,120 @@
+import Foundation
+
+struct AllowedApplicationEntry: Codable, Hashable, Sendable, Identifiable {
+    let id: UUID
+    var bundleIdentifier: String
+    var displayName: String
+    var bundlePath: String?
+    var isBrowser: Bool
+
+    init(
+        id: UUID = UUID(),
+        bundleIdentifier: String,
+        displayName: String,
+        bundlePath: String? = nil,
+        isBrowser: Bool = false
+    ) {
+        self.id = id
+        self.bundleIdentifier = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.bundlePath = bundlePath
+        self.isBrowser = isBrowser
+    }
+}
+
+struct AllowedWebsiteEntry: Codable, Hashable, Sendable, Identifiable {
+    let id: UUID
+    var domain: String
+    var includeSubdomains: Bool
+    var label: String?
+
+    init(
+        id: UUID = UUID(),
+        domain: String,
+        includeSubdomains: Bool = true,
+        label: String? = nil
+    ) {
+        self.id = id
+        self.domain = Self.normalizeInputDomain(domain)
+        self.includeSubdomains = includeSubdomains
+        self.label = label
+    }
+
+    static func normalizeInputDomain(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let schemeRange = trimmed.range(of: "://") {
+            trimmed = String(trimmed[schemeRange.upperBound...])
+        }
+        if let slashIndex = trimmed.firstIndex(of: "/") {
+            trimmed = String(trimmed[..<slashIndex])
+        }
+        if let colonIndex = trimmed.firstIndex(of: ":") {
+            trimmed = String(trimmed[..<colonIndex])
+        }
+        return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+}
+
+struct SessionConfigurationDraft: Codable, Hashable, Sendable {
+    var name: String
+    var durationMinutes: Int
+    var hasScheduledStart: Bool
+    var scheduledStartAt: Date
+    var strictness: StrictnessLevel
+    var allowedApplications: [AllowedApplicationEntry]
+    var allowedWebsites: [AllowedWebsiteEntry]
+    var sourcePresetName: String?
+
+    static let minimumDurationMinutes = 5
+    static let maximumDurationMinutes = 720
+
+    init(
+        name: String = "Focused Study Session",
+        durationMinutes: Int = 60,
+        hasScheduledStart: Bool = false,
+        scheduledStartAt: Date = Date().addingTimeInterval(300),
+        strictness: StrictnessLevel = .standardMultiApp,
+        allowedApplications: [AllowedApplicationEntry] = [],
+        allowedWebsites: [AllowedWebsiteEntry] = [],
+        sourcePresetName: String? = nil
+    ) {
+        self.name = name
+        self.durationMinutes = durationMinutes
+        self.hasScheduledStart = hasScheduledStart
+        self.scheduledStartAt = scheduledStartAt
+        self.strictness = strictness
+        self.allowedApplications = allowedApplications
+        self.allowedWebsites = allowedWebsites
+        self.sourcePresetName = sourcePresetName
+    }
+
+    func validationErrors(now: Date = Date()) -> [String] {
+        var errors: [String] = []
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errors.append("Session name cannot be empty.")
+        }
+        if durationMinutes < Self.minimumDurationMinutes || durationMinutes > Self.maximumDurationMinutes {
+            errors.append("Duration must be between \(Self.minimumDurationMinutes) and \(Self.maximumDurationMinutes) minutes.")
+        }
+        if hasScheduledStart && scheduledStartAt <= now {
+            errors.append("Scheduled start time must be in the future.")
+        }
+        return errors
+    }
+}
+
+enum CodableDataHelper {
+    private static let encoder = JSONEncoder()
+    private static let decoder = JSONDecoder()
+
+    static func encode<T: Encodable>(_ value: T) -> Data {
+        (try? encoder.encode(value)) ?? Data()
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data, fallback: T) -> T {
+        guard !data.isEmpty, let value = try? decoder.decode(type, from: data) else {
+            return fallback
+        }
+        return value
+    }
+}

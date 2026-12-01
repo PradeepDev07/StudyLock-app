@@ -1,0 +1,20 @@
+# Xcode generated files
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+
+# SwiftPM
+.build/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Release & Signing Artifacts
+*.zip
+*.dmg
+*.p12
+*.cer
+*.mobileprovision

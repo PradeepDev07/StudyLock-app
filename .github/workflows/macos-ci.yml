@@ -1,0 +1,86 @@
+name: StudyLock macOS CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'StudyLock/**'
+      - 'Tests/**'
+      - 'project.yml'
+      - '.github/workflows/macos-ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'StudyLock/**'
+      - 'Tests/**'
+      - 'project.yml'
+      - '.github/workflows/macos-ci.yml'
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS arm64)
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect macOS toolchain
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run Unit Tests
+        run: |
+          xcodebuild test \
+            -project StudyLock.xcodeproj \
+            -scheme StudyLock \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build Release App
+        run: |
+          xcodebuild build \
+            -project StudyLock.xcodeproj \
+            -scheme StudyLock \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Ad-hoc Sign & Package App Bundle
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release/StudyLock.app"
+          test -d "$APP_PATH"
+          codesign --force --deep --sign - --entitlements StudyLock/Resources/StudyLock.entitlements "$APP_PATH"
+          codesign --verify --strict --verbose=2 "$APP_PATH"
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/StudyLock-arm64.zip"
+          shasum -a 256 "dist/StudyLock-arm64.zip" | tee "dist/StudyLock-arm64.zip.sha256"
+
+      - name: Upload StudyLock Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyLock-arm64
+          path: |
+            dist/StudyLock-arm64.zip
+            dist/StudyLock-arm64.zip.sha256
+          retention-days: 30
