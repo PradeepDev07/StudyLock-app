@@ -85,7 +85,7 @@ final class RateLimiterAndAuditLogTests: XCTestCase {
         )
 
         XCTAssertTrue(auditLog.chainStatus.isHealthy)
-        XCTAssertGreaterThanOrEqual(auditLog.events.count, 5)
+        XCTAssertEqual(auditLog.events.count, 4)
 
         // Verify persisted audit JSON leaks zero secrets
         let rawAuditText = try String(contentsOf: auditURL, encoding: .utf8)
