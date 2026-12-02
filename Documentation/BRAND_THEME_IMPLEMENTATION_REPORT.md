@@ -9,7 +9,7 @@
 
 Documented in [Documentation/BRAND_COLOR_SYSTEM.md](BRAND_COLOR_SYSTEM.md) and implemented cleanly in [StudyLock/DesignSystem/ThemeSystem.swift](../StudyLock/DesignSystem/ThemeSystem.swift) with [StudyLock/DesignSystem/StudyLockTheme.swift](../StudyLock/DesignSystem/StudyLockTheme.swift) acting as the semantic facade.
 
-- **Light Mode:** Warm ivory window canvas (`#F5F3EE`), warm light ivory sidebar (`#EEECE6`), crisp white primary surfaces (`#FFFFFF`), secondary subtle surfaces (`#EEECE6`), warm stone borders (`#DEDBD3`), charcoal primary text (`#252832`), secondary text (`#626773`), and accessible tertiary text (`#6B707D`).
+- **Light Mode:** Warm ivory window canvas (`#F5F3EE`), warm light ivory sidebar (`#EEECE6`), crisp white primary surfaces (`#FFFFFF`), secondary subtle surfaces (`#EEECE6`), warm stone borders (`#DEDBD3`), charcoal primary text (`#252832`), secondary text (`#626773`), and accessible tertiary text (`#666B78`).
 - **Dark Mode:** Deep charcoal window canvas (`#191B20`), charcoal sidebar (`#1E2027`), primary charcoal cards (`#252832`), secondary surfaces (`#2D303A`), elevated surfaces (`#343844`), slate borders (`#414550`), warm ivory primary text (`#F5F3EE`), secondary text (`#B4B8C2`), and accessible tertiary text (`#8E94A2`).
 - **Semantic Status Separation:** Success (`#047857` / `#26C491`), warning (`#B45309` / `#F59E0B`), and destructive (`#DC2626` / `#F87171`) colors stay distinct from brand orange (`#FF7900`) and are always paired with icons and descriptive text.
 
@@ -39,7 +39,7 @@ Documented in [Documentation/BRAND_COLOR_SYSTEM.md](BRAND_COLOR_SYSTEM.md) and i
 To maintain clean aesthetics while meeting WCAG 2.1 AA (`>= 4.5:1` for text):
 - Primary `#FF7900` button label foreground uses charcoal `#191B20` (`6.55:1` contrast) instead of white (`2.63:1`).
 - Inline orange text links and accents use `AppTheme.colors.accentTextPair` (`#B54A00` in Light Mode: `4.81:1` on ivory / `5.33:1` on white; `#FF922E` in Dark Mode: `6.66:1` on `#252832`).
-- Tertiary metadata text uses `#6B707D` in Light Mode (`4.54:1` on ivory) and `#8E94A2` in Dark Mode (`4.79:1` on `#252832`).
+- Tertiary metadata text uses `#666B78` in Light Mode (`4.81:1` on ivory) and `#8E94A2` in Dark Mode (`4.84:1` on `#252832`).
 
 ## 6. Verification & Current Scope Limits
 

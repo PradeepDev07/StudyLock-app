@@ -298,8 +298,11 @@ final class GuardianUnlockDeactivationTests: XCTestCase {
         // Even starting a second session later ignores stale closures from session #1 and avoids duplicate observers
         _ = try stack.sessionEngine.startSession(from: draft)
         XCTAssertEqual(stack.workspace.startObservingCount, 2)
+        // Starting session #2 sweeps currently running disallowed apps cleanly; stale closures from session #1 add 0 extra terminations
+        let terminationsAfterSecondStart = stack.workspace.terminatedApps.count
+        XCTAssertGreaterThan(terminationsAfterSecondStart, terminationsBeforeUnlockLaunch)
         staleClosureBeforeUnlock(relaunchedBrave)
-        XCTAssertEqual(stack.workspace.terminatedApps.count, terminationsBeforeUnlockLaunch)
+        XCTAssertEqual(stack.workspace.terminatedApps.count, terminationsAfterSecondStart)
 
         // Complete second session via Guardian again cleanly
         let outcome2 = try stack.guardian.verifyForProtectedAction(.endSessionEarly, password: "GuardianUnlock!23", sessionID: stack.sessionEngine.activeSession?.sessionID)

@@ -35,7 +35,7 @@ Inspecting the pre-theme StudyLock UI revealed:
 | `hairlineBorder` | `#DEDBD3` | Crisp 1pt warm neutral card & divider stroke |
 | `primaryText` | `#252832` | Headings, body copy (`13.26:1` on ivory, `14.70:1` on white) |
 | `secondaryText` | `#626773` | Subtitles, metadata (`5.11:1` on ivory) |
-| `tertiaryText` | `#6B707D` | Muted captions (`4.54:1` on ivory, `5.03:1` on white — tuned from `#858995` for WCAG AA) |
+| `tertiaryText` | `#666B78` | Muted captions (`4.81:1` on ivory, `5.33:1` on white — tuned from `#858995` for WCAG AA) |
 | `accentText` | `#B54A00` | Accessible orange text links & badges on light surfaces (`4.81:1` on ivory, `5.33:1` on white) |
 | `accentForeground` | `#191B20` | Text/icon color inside `#FF7900` fills (`6.55:1` default, `5.57:1` hover, `4.81:1` pressed) |
 | `accentSelection` | `#FF7900 @ 12%` | Sidebar selection, selected card tint |

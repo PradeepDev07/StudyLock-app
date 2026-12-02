@@ -69,7 +69,7 @@ struct ThemeColors: Sendable {
     // Typography
     let primaryTextPair = ThemeColorPair(light: 0x252832, dark: 0xF5F3EE)
     let secondaryTextPair = ThemeColorPair(light: 0x626773, dark: 0xB4B8C2)
-    let tertiaryTextPair = ThemeColorPair(light: 0x6B707D, dark: 0x8E94A2)
+    let tertiaryTextPair = ThemeColorPair(light: 0x666B78, dark: 0x8E94A2)
 
     // Brand Orange Accents
     let primaryAccentPair = ThemeColorPair(light: 0xFF7900, dark: 0xFF7900)
