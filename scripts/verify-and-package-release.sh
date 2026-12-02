@@ -173,8 +173,8 @@ codesign --verify --deep --strict "$VERIFY_TMP/StudyLock.app"
 COMMIT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "unknown")"
 MACOS_OS_VERSION="$(sw_vers -productVersion)"
 MACOS_BUILD_VERSION="$(sw_vers -buildVersion)"
-XCODE_VERSION="$(xcodebuild -version | head -n 1)"
-SWIFT_VERSION_LINE="$(swift --version | head -n 1)"
+XCODE_VERSION="$(xcodebuild -version | awk 'NR == 1 { print }')"
+SWIFT_VERSION_LINE="$(swift --version | awk 'NR == 1 { print }')"
 
 export PLIST_BUNDLE_ID RELEASE_TAG PLIST_SHORT_VERSION PLIST_BUILD_VERSION PLIST_RELEASE_TAG \
   PLIST_MIN_OS ARCHS_FOUND COMMIT_SHA SIGNING_MODE HARDENED_RUNTIME NOTARIZATION_STATUS \

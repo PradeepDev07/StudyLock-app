@@ -41,7 +41,7 @@ PY
 
 PREV_TAG="$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "${COMMIT_SHA}^" 2>/dev/null || true)"
 if [[ -n "$PREV_TAG" ]]; then
-  CHANGES="$(git -C "$REPO_ROOT" log --pretty=format:'- %s (%h)' "${PREV_TAG}..${COMMIT_SHA}" | head -n 30)"
+  CHANGES="$(git -C "$REPO_ROOT" log -n 30 --pretty=format:'- %s (%h)' "${PREV_TAG}..${COMMIT_SHA}")"
 else
   CHANGES="$(git -C "$REPO_ROOT" log --pretty=format:'- %s (%h)' -n 15 "${COMMIT_SHA}")"
 fi
