@@ -17,7 +17,7 @@ struct StudyBrowserView: View {
             if isImmersive {
                 immersiveTopBar
             } else {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
                     headerSection
                     toolbarCard
                     if !browser.allowedWebsites.isEmpty {
@@ -26,7 +26,7 @@ struct StudyBrowserView: View {
                     navigationErrorBanner
                 }
                 .padding(.horizontal, StudyLockSpacing.pagePadding)
-                .padding(.top, StudyLockSpacing.pagePadding)
+                .padding(.top, StudyLockSpacing.lg)
             }
 
             if isImmersive && browser.navigationErrorMessage != nil {
@@ -40,13 +40,15 @@ struct StudyBrowserView: View {
             if !isImmersive {
                 limitationNoticeCard
                     .padding(.horizontal, StudyLockSpacing.pagePadding)
-                    .padding(.bottom, StudyLockSpacing.md)
+                    .padding(.bottom, StudyLockSpacing.sm)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StudyLockTheme.canvasBackground)
         .onExitCommand {
-            if isImmersive && !browser.isHTMLFullscreenActive {
+            if isAddressBarFocused {
+                isAddressBarFocused = false
+            } else if !browser.isHTMLFullscreenActive && isImmersive {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     coordinator.exitBrowserImmersive(restoreSidebar: true)
                 }
@@ -57,28 +59,33 @@ struct StudyBrowserView: View {
         }
     }
 
-    @ViewBuilder
+    /// Single persistent browser container across normal, immersive, and native fullscreen modes
+    /// so SwiftUI never tears down or reconstructs `StudyWebView`.
     private var browserContainer: some View {
-        if isImmersive {
-            browserViewport
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            browserViewport
-                .frame(minHeight: 260, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous)
-                        .stroke(StudyLockTheme.hairlineBorder, lineWidth: 1)
+        browserViewport
+            .frame(minHeight: isImmersive ? 220 : 160, maxHeight: .infinity)
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: isImmersive ? 0 : StudyLockSpacing.cardRadius,
+                    style: .continuous
                 )
-                .padding(.horizontal, StudyLockSpacing.pagePadding)
-        }
+            )
+            .overlay(
+                RoundedRectangle(
+                    cornerRadius: isImmersive ? 0 : StudyLockSpacing.cardRadius,
+                    style: .continuous
+                )
+                .stroke(StudyLockTheme.hairlineBorder, lineWidth: isImmersive ? 0 : 1)
+            )
+            .padding(.horizontal, isImmersive ? 0 : StudyLockSpacing.pagePadding)
+            .layoutPriority(1)
     }
 
     private var headerSection: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: StudyLockSpacing.md) {
                 headerTitleStack
-                Spacer(minLength: StudyLockSpacing.md)
+                Spacer(minLength: StudyLockSpacing.sm)
                 headerControls
             }
 
@@ -98,6 +105,7 @@ struct StudyBrowserView: View {
                 .font(StudyLockTypography.caption)
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
     }
 
@@ -119,9 +127,19 @@ struct StudyBrowserView: View {
                 )
             }
 
+            if coordinator.isNativeFullscreen {
+                StatusBadge(
+                    title: "Window Fullscreen",
+                    systemImage: "macwindow",
+                    tone: .neutral
+                )
+            }
+
             scopeBadge
 
-            fullscreenToggleButton
+            immersiveModeButton(compact: false)
+
+            nativeFullscreenButton(compact: true)
         }
     }
 
@@ -135,28 +153,66 @@ struct StudyBrowserView: View {
         )
     }
 
-    private var fullscreenToggleButton: some View {
+    private var compactScopeBadge: some View {
+        StatusBadge(
+            title: browser.isEnforcingAllowlist ? "Allowlist" : "Open",
+            systemImage: browser.isEnforcingAllowlist ? "checkmark.shield.fill" : "globe",
+            tone: browser.isEnforcingAllowlist ? .brand : .neutral
+        )
+    }
+
+    private func immersiveModeButton(compact: Bool) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 coordinator.toggleBrowserImmersive()
             }
         } label: {
             Label(
-                isImmersive ? "Exit Fullscreen" : "Immersive Fullscreen",
+                isImmersive ? "Exit Immersive" : (compact ? "Immersive" : "Browser Immersive"),
                 systemImage: isImmersive
                     ? "arrow.down.right.and.arrow.up.left"
                     : "arrow.up.left.and.arrow.down.right"
             )
         }
         .buttonStyle(SecondaryActionButtonStyle(isSelected: isImmersive))
-        .help(isImmersive ? "Exit immersive browser mode (Esc)" : "Expand browser inside window and hide sidebar (Esc to exit)")
-        .accessibilityLabel(isImmersive ? "Exit immersive browser mode" : "Enter immersive browser mode")
+        .help(isImmersive ? "Exit browser immersive mode and restore sidebar (Esc)" : "Hide sidebar and expand browser inside this window")
+        .accessibilityLabel(isImmersive ? "Exit browser immersive mode" : "Enter browser immersive mode")
+    }
+
+    @ViewBuilder
+    private func nativeFullscreenButton(compact: Bool) -> some View {
+        if compact {
+            Button {
+                coordinator.toggleNativeWindowFullscreen()
+            } label: {
+                Image(systemName: coordinator.isNativeFullscreen
+                      ? "arrow.down.right.and.arrow.up.left"
+                      : "macwindow")
+            }
+            .buttonStyle(BrandIconButtonStyle(isSelected: coordinator.isNativeFullscreen))
+            .help(coordinator.isNativeFullscreen ? "Exit macOS window fullscreen (Ctrl+Cmd+F)" : "Enter native macOS window fullscreen (Ctrl+Cmd+F)")
+            .accessibilityLabel(coordinator.isNativeFullscreen ? "Exit macOS fullscreen" : "Enter macOS fullscreen")
+        } else {
+            Button {
+                coordinator.toggleNativeWindowFullscreen()
+            } label: {
+                Label(
+                    coordinator.isNativeFullscreen ? "Exit Fullscreen" : "macOS Fullscreen",
+                    systemImage: coordinator.isNativeFullscreen
+                        ? "arrow.down.right.and.arrow.up.left"
+                        : "macwindow"
+                )
+            }
+            .buttonStyle(SecondaryActionButtonStyle(isSelected: coordinator.isNativeFullscreen))
+            .help(coordinator.isNativeFullscreen ? "Exit macOS window fullscreen (Ctrl+Cmd+F)" : "Enter native macOS window fullscreen (Ctrl+Cmd+F)")
+            .accessibilityLabel(coordinator.isNativeFullscreen ? "Exit macOS fullscreen" : "Enter macOS fullscreen")
+        }
     }
 
     private var toolbarCard: some View {
         CardContainer(padding: StudyLockSpacing.sm) {
             VStack(spacing: StudyLockSpacing.xs) {
-                navigationControlsRow(includeImmersiveButton: false, includeScopeBadge: false)
+                coreNavigationRow(minimumAddressWidth: 160)
 
                 if browser.isLoading {
                     ProgressView(value: max(0.05, browser.estimatedProgress))
@@ -169,10 +225,32 @@ struct StudyBrowserView: View {
 
     private var immersiveTopBar: some View {
         VStack(spacing: 0) {
-            navigationControlsRow(includeImmersiveButton: true, includeScopeBadge: true)
-                .padding(.horizontal, StudyLockSpacing.md)
-                .padding(.vertical, StudyLockSpacing.xs)
-                .background(StudyLockTheme.cardSurface)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudyLockSpacing.xs) {
+                    coreNavigationRow(minimumAddressWidth: 240)
+                    compactScopeBadge
+                    if browser.isHTMLFullscreenActive {
+                        StatusBadge(title: "HTML Fullscreen", systemImage: "play.rectangle.fill", tone: .brand)
+                    }
+                    immersiveModeButton(compact: true)
+                    nativeFullscreenButton(compact: true)
+                }
+
+                VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                    coreNavigationRow(minimumAddressWidth: 140)
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+                        compactScopeBadge
+                        if browser.isHTMLFullscreenActive {
+                            StatusBadge(title: "HTML Fullscreen", systemImage: "play.rectangle.fill", tone: .brand)
+                        }
+                        immersiveModeButton(compact: true)
+                        nativeFullscreenButton(compact: false)
+                    }
+                }
+            }
+            .padding(.horizontal, StudyLockSpacing.md)
+            .padding(.vertical, StudyLockSpacing.xs)
+            .background(StudyLockTheme.cardSurface)
 
             if browser.isLoading {
                 ProgressView(value: max(0.05, browser.estimatedProgress))
@@ -184,7 +262,8 @@ struct StudyBrowserView: View {
         }
     }
 
-    private func navigationControlsRow(includeImmersiveButton: Bool, includeScopeBadge: Bool) -> some View {
+    @ViewBuilder
+    private func coreNavigationRow(minimumAddressWidth: CGFloat) -> some View {
         HStack(spacing: StudyLockSpacing.xs) {
             Button {
                 browser.goBack()
@@ -227,6 +306,7 @@ struct StudyBrowserView: View {
             .textFieldStyle(.plain)
             .brandTextField(isFocused: isAddressBarFocused)
             .focused($isAddressBarFocused)
+            .frame(minWidth: minimumAddressWidth, maxWidth: .infinity)
             .layoutPriority(1)
             .onSubmit {
                 browser.navigateToAddressBarInput()
@@ -237,18 +317,6 @@ struct StudyBrowserView: View {
                 browser.navigateToAddressBarInput()
             }
             .buttonStyle(PrimaryActionButtonStyle())
-
-            if includeScopeBadge {
-                StatusBadge(
-                    title: browser.isEnforcingAllowlist ? "Allowlist" : "Open",
-                    systemImage: browser.isEnforcingAllowlist ? "checkmark.shield.fill" : "globe",
-                    tone: browser.isEnforcingAllowlist ? .brand : .neutral
-                )
-            }
-
-            if includeImmersiveButton {
-                fullscreenToggleButton
-            }
         }
     }
 
@@ -256,39 +324,54 @@ struct StudyBrowserView: View {
     private var navigationErrorBanner: some View {
         if let errorMessage = browser.navigationErrorMessage {
             CardContainer(padding: StudyLockSpacing.sm) {
-                HStack(spacing: StudyLockSpacing.sm) {
-                    Image(systemName: "wifi.exclamationmark")
-                        .foregroundStyle(StudyLockTheme.warningAmber)
-                    Text(errorMessage)
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("Reload") {
-                        browser.reload()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudyLockSpacing.sm) {
+                        Label(errorMessage, systemImage: "wifi.exclamationmark")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Reload") {
+                            browser.reload()
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
                     }
-                    .buttonStyle(SecondaryActionButtonStyle())
+
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        Label(errorMessage, systemImage: "wifi.exclamationmark")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Reload") {
+                            browser.reload()
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                    }
                 }
             }
         }
     }
 
     private var allowedWebsitesQuickBar: some View {
-        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+        HStack(alignment: .center, spacing: StudyLockSpacing.xs) {
             Text("Allowed:")
                 .font(StudyLockTypography.caption)
                 .foregroundStyle(StudyLockTheme.tertiaryText)
-                .padding(.vertical, 5)
 
-            ForEach(browser.allowedWebsites) { rule in
-                let isCurrent = browser.isActiveDomainRule(rule)
-                Button {
-                    browser.openAllowedWebsite(rule)
-                } label: {
-                    Label(rule.domain, systemImage: isCurrent ? "checkmark.circle.fill" : "globe")
-                        .font(StudyLockTypography.caption)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: StudyLockSpacing.xs) {
+                    ForEach(browser.allowedWebsites) { rule in
+                        let isCurrent = browser.isActiveDomainRule(rule)
+                        Button {
+                            browser.openAllowedWebsite(rule)
+                        } label: {
+                            Label(rule.domain, systemImage: isCurrent ? "checkmark.circle.fill" : "globe")
+                                .font(StudyLockTypography.caption)
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle(isSelected: isCurrent))
+                    }
                 }
-                .buttonStyle(SecondaryActionButtonStyle(isSelected: isCurrent))
+                .padding(.vertical, 2)
             }
         }
     }
@@ -308,90 +391,109 @@ struct StudyBrowserView: View {
     }
 
     private var emptyBrowserOverlay: some View {
-        VStack(spacing: StudyLockSpacing.md) {
-            Image(systemName: "globe.badge.chevron.backward")
-                .font(.system(size: 40))
-                .foregroundStyle(StudyLockTheme.primaryAccent)
+        centeredScrollableOverlay {
+            VStack(spacing: StudyLockSpacing.md) {
+                Image(systemName: "globe.badge.chevron.backward")
+                    .font(.system(size: 38))
+                    .foregroundStyle(StudyLockTheme.primaryAccent)
 
-            Text("Ready for Focused Browsing")
-                .font(StudyLockTypography.sectionTitle)
-                .foregroundStyle(StudyLockTheme.primaryText)
+                Text("Ready for Focused Browsing")
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
 
-            Text(
-                browser.allowedWebsites.isEmpty
-                    ? "No websites are configured in '\(browser.activeScopeName)'. All external HTTP/HTTPS navigation is currently blocked."
-                    : "Select one of your \(browser.allowedWebsites.count) allowed websites above or enter an allowed URL in the address bar."
-            )
-            .font(StudyLockTypography.body)
-            .foregroundStyle(StudyLockTheme.secondaryText)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 460)
-
-            if !browser.allowedWebsites.isEmpty {
-                Button("Open Study Homepage") {
-                    browser.openHomepageOrFirstAllowedSite()
-                }
-                .buttonStyle(PrimaryActionButtonStyle())
-            }
-        }
-        .padding(StudyLockSpacing.xxl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(StudyLockTheme.cardSurface)
-    }
-
-    private func blockedOverlay(for blocked: BlockedNavigationState) -> some View {
-        VStack(spacing: StudyLockSpacing.md) {
-            Image(systemName: "hand.raised.slash.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(StudyLockTheme.dangerCrimson)
-
-            StatusBadge(title: "Navigation Blocked", systemImage: "shield.slash", tone: .danger)
-
-            Text(blocked.headline)
-                .font(StudyLockTypography.sectionTitle)
-                .foregroundStyle(StudyLockTheme.primaryText)
-
-            if !blocked.blockedURLString.isEmpty {
-                Text(blocked.blockedURLString)
-                    .font(StudyLockTypography.monoCode)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
-                    .padding(.horizontal, StudyLockSpacing.sm)
-                    .padding(.vertical, StudyLockSpacing.xxs)
-                    .background(
-                        RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
-                            .fill(StudyLockTheme.subtleSurface)
-                    )
-                    .lineLimit(2)
-            }
-
-            Text(blocked.explanation)
+                Text(
+                    browser.allowedWebsites.isEmpty
+                        ? "No websites are configured in '\(browser.activeScopeName)'. All external HTTP/HTTPS navigation is currently blocked."
+                        : "Select one of your \(browser.allowedWebsites.count) allowed websites above or enter an allowed URL in the address bar."
+                )
                 .font(StudyLockTypography.body)
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 500)
+                .frame(maxWidth: 460)
+                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: StudyLockSpacing.sm) {
-                if browser.canGoBack {
-                    Button("Go Back") {
-                        browser.goBack()
+                if !browser.allowedWebsites.isEmpty {
+                    Button("Open Study Homepage") {
+                        browser.openHomepageOrFirstAllowedSite()
                     }
-                    .buttonStyle(SecondaryActionButtonStyle())
+                    .buttonStyle(PrimaryActionButtonStyle())
+                }
+            }
+            .padding(StudyLockSpacing.xl)
+        }
+    }
+
+    private func blockedOverlay(for blocked: BlockedNavigationState) -> some View {
+        centeredScrollableOverlay {
+            VStack(spacing: StudyLockSpacing.md) {
+                Image(systemName: "hand.raised.slash.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(StudyLockTheme.dangerCrimson)
+
+                StatusBadge(title: "Navigation Blocked", systemImage: "shield.slash", tone: .danger)
+
+                Text(blocked.headline)
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                    .multilineTextAlignment(.center)
+
+                if !blocked.blockedURLString.isEmpty {
+                    Text(blocked.blockedURLString)
+                        .font(StudyLockTypography.monoCode)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                        .padding(.horizontal, StudyLockSpacing.sm)
+                        .padding(.vertical, StudyLockSpacing.xxs)
+                        .background(
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                                .fill(StudyLockTheme.subtleSurface)
+                        )
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
                 }
 
-                Button("Return to Study") {
-                    browser.returnToStudy()
+                Text(blocked.explanation)
+                    .font(StudyLockTypography.body)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 500)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
+                    if browser.canGoBack {
+                        Button("Go Back") {
+                            browser.goBack()
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                    }
+
+                    Button("Return to Study") {
+                        browser.returnToStudy()
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
                 }
-                .buttonStyle(PrimaryActionButtonStyle())
             }
+            .padding(StudyLockSpacing.xl)
         }
-        .padding(StudyLockSpacing.xxl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func centeredScrollableOverlay<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let bodyContent = content()
+        return ViewThatFits(in: .vertical) {
+            bodyContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                bodyContent
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         .background(StudyLockTheme.cardSurface)
     }
 
     private var limitationNoticeCard: some View {
         CardContainer(padding: StudyLockSpacing.sm) {
-            HStack(spacing: StudyLockSpacing.sm) {
+            HStack(spacing: StudyLockSpacing.xs) {
                 Image(systemName: "info.circle")
                     .foregroundStyle(StudyLockTheme.secondaryText)
                 Text("Scope note: StudyLock's browser controls navigation strictly inside this WKWebView window. It does not filter websites in Safari, Chrome, Firefox, or other external browsers.")
@@ -404,21 +506,10 @@ struct StudyBrowserView: View {
 
     @ViewBuilder
     private var keyboardShortcutHelpers: some View {
-        Group {
-            Button("Focus Address Bar") {
-                isAddressBarFocused = true
-            }
-            .keyboardShortcut("l", modifiers: .command)
-
-            if isImmersive && !browser.isHTMLFullscreenActive {
-                Button("Exit Immersive Browser") {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        coordinator.exitBrowserImmersive(restoreSidebar: true)
-                    }
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
+        Button("Focus Address Bar") {
+            isAddressBarFocused = true
         }
+        .keyboardShortcut("l", modifiers: .command)
         .frame(width: 0, height: 0)
         .opacity(0.001)
         .accessibilityHidden(true)

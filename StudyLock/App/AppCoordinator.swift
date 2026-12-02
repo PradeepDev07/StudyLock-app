@@ -61,6 +61,7 @@ final class AppCoordinator {
     var selectedSection: AppNavigationSection = .dashboard
     var sidebarColumnState: SidebarColumnState = .expanded
     private(set) var isBrowserImmersive: Bool = false
+    private(set) var isNativeFullscreen: Bool = false
     private var sidebarStateBeforeImmersive: SidebarColumnState?
 
     let sessionEngine: SessionEngine
@@ -313,6 +314,18 @@ final class AppCoordinator {
         } else {
             enterBrowserImmersive()
         }
+    }
+
+    func setNativeFullscreen(_ active: Bool) {
+        isNativeFullscreen = active
+    }
+
+    func toggleNativeWindowFullscreen(window: NSWindow? = nil) {
+        let target = window
+            ?? NSApp.keyWindow
+            ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.isVisible })
+        target?.toggleFullScreen(nil)
     }
 
     func cancelConfiguration() {

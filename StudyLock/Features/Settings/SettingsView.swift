@@ -131,32 +131,17 @@ struct SettingsView: View {
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Appearance")
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                        Text("Choose System macOS appearance, Light (Warm Ivory), or Dark (Charcoal).")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudyLockSpacing.md) {
+                        appearanceLabelStack
+                        Spacer(minLength: StudyLockSpacing.sm)
+                        appearanceSegmentedPicker(preferences: preferences)
                     }
-                    Spacer()
-                    Picker("Appearance", selection: Binding(
-                        get: { coordinator.themeManager.preference },
-                        set: { newValue in
-                            coordinator.themeManager.apply(newValue)
-                            preferences.preferredAppearance = newValue
-                            preferences.updatedAt = Date()
-                            coordinator.saveContext(modelContext)
-                        }
-                    )) {
-                        ForEach(AppearancePreference.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
+
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        appearanceLabelStack
+                        appearanceSegmentedPicker(preferences: preferences)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 220)
                 }
 
                 Divider()
@@ -217,27 +202,33 @@ struct SettingsView: View {
 
         return CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
-                HStack {
-                    Text("Guardian Authorization & Recovery")
-                        .font(StudyLockTypography.sectionTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Spacer()
-                    StatusBadge(
-                        title: guardian.isConfigured ? "Configured" : "Not Configured",
-                        systemImage: guardian.isConfigured ? "lock.shield.fill" : "shield.slash",
-                        tone: guardian.isConfigured ? .success : .neutral
-                    )
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudyLockSpacing.md) {
+                        Text("Guardian Authorization & Recovery")
+                            .font(StudyLockTypography.sectionTitle)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Spacer()
+                        guardianConfigBadge
+                    }
+
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        Text("Guardian Authorization & Recovery")
+                            .font(StudyLockTypography.sectionTitle)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        guardianConfigBadge
+                    }
                 }
 
                 Text("Credentials are hashed with PBKDF2-HMAC-SHA256 (310,000 iterations, 32-byte random salt) and stored as verifiers in the Legacy macOS Keychain. Plaintext passwords and recovery keys are never stored.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: StudyLockSpacing.sm) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
                     StatusBadge(
                         title: guardian.hasRecoveryKey ? "Recovery Key Verified" : "No Recovery Key",
                         systemImage: "key.fill",
-                        tone: guardian.hasRecoveryKey ? .accent : .neutral
+                        tone: guardian.hasRecoveryKey ? .brand : .neutral
                     )
 
                     StatusBadge(
@@ -262,8 +253,9 @@ struct SettingsView: View {
                 Text("Rate-limit policy: 3 free attempts, then progressive cooldowns (30s -> 60s -> 180s -> 300s max for password; 60s -> 180s -> 600s max for recovery key). Never permanently locks you out.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: StudyLockSpacing.sm) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
                     if !guardian.isConfigured {
                         Button("Set Up Guardian Protection") {
                             isRegeneratingRecoveryOnly = false
@@ -325,11 +317,11 @@ struct SettingsView: View {
                 .disabled(!isEditable)
 
                 if let watchdogStatus, watchdogStatus.isPlistInstalled {
-                    HStack(spacing: StudyLockSpacing.sm) {
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
                         StatusBadge(
                             title: watchdogStatus.isArmed ? "Armed for Active Session" : "Dormant (Idle)",
                             systemImage: "bolt.shield",
-                            tone: watchdogStatus.isArmed ? .accent : .neutral
+                            tone: watchdogStatus.isArmed ? .brand : .neutral
                         )
 
                         Button("Disable & Remove Watchdog Plist", role: .destructive) {
@@ -504,6 +496,45 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var appearanceLabelStack: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Appearance")
+                .font(StudyLockTypography.bodyMedium)
+                .foregroundStyle(StudyLockTheme.primaryText)
+            Text("Choose System macOS appearance, Light (Warm Ivory), or Dark (Charcoal).")
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func appearanceSegmentedPicker(preferences: AppPreferences) -> some View {
+        Picker("Appearance", selection: Binding(
+            get: { coordinator.themeManager.preference },
+            set: { newValue in
+                coordinator.themeManager.apply(newValue)
+                preferences.preferredAppearance = newValue
+                preferences.updatedAt = Date()
+                coordinator.saveContext(modelContext)
+            }
+        )) {
+            ForEach(AppearancePreference.allCases) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 220)
+    }
+
+    private var guardianConfigBadge: some View {
+        StatusBadge(
+            title: guardian.isConfigured ? "Configured" : "Not Configured",
+            systemImage: guardian.isConfigured ? "lock.shield.fill" : "shield.slash",
+            tone: guardian.isConfigured ? .success : .neutral
+        )
     }
 
     private func toggleWatchdog(_ enabled: Bool, preferences: AppPreferences) {

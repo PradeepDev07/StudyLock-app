@@ -1,6 +1,71 @@
 import SwiftUI
 
-/// Wraps horizontal badge/chip collections cleanly onto additional lines when space is constrained.
+/// Pure deterministic flow-layout geometry shared identically by `WrappingFlowLayout`
+/// for both measurement (`sizeThatFits`) and placement (`placeSubviews`), plus unit tests.
+struct WrappingFlowGeometry: Sendable {
+    struct PlacedItem: Equatable, Sendable {
+        let index: Int
+        let origin: CGPoint
+        let size: CGSize
+    }
+
+    struct Arrangement: Equatable, Sendable {
+        let totalSize: CGSize
+        let items: [PlacedItem]
+    }
+
+    static func arrange(
+        itemSizes: [CGSize],
+        availableWidth: CGFloat?,
+        horizontalSpacing: CGFloat,
+        verticalSpacing: CGFloat
+    ) -> Arrangement {
+        guard !itemSizes.isEmpty else {
+            return Arrangement(totalSize: .zero, items: [])
+        }
+
+        let maxWidth = (availableWidth.flatMap { $0.isFinite ? max(0, $0) : nil }) ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxUsedWidth: CGFloat = 0
+        var placed: [PlacedItem] = []
+        placed.reserveCapacity(itemSizes.count)
+
+        for (index, rawSize) in itemSizes.enumerated() {
+            let clampedWidth = maxWidth.isFinite ? min(rawSize.width, maxWidth) : rawSize.width
+            let itemSize = CGSize(width: max(0, clampedWidth), height: max(0, rawSize.height))
+
+            if currentX > 0 && currentX + horizontalSpacing + itemSize.width > maxWidth {
+                maxUsedWidth = max(maxUsedWidth, currentX)
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+
+            let originX = currentX == 0 ? 0 : currentX + horizontalSpacing
+            placed.append(PlacedItem(
+                index: index,
+                origin: CGPoint(x: originX, y: currentY),
+                size: itemSize
+            ))
+
+            currentX = originX + itemSize.width
+            rowHeight = max(rowHeight, itemSize.height)
+        }
+
+        maxUsedWidth = max(maxUsedWidth, currentX)
+        let totalHeight = currentY + rowHeight
+        let resolvedWidth = maxWidth.isFinite ? min(maxUsedWidth, maxWidth) : maxUsedWidth
+
+        return Arrangement(
+            totalSize: CGSize(width: resolvedWidth, height: totalHeight),
+            items: placed
+        )
+    }
+}
+
+/// Wraps horizontal badge/chip collections cleanly onto additional lines without overflowing parent bounds.
 struct WrappingFlowLayout: Layout {
     var horizontalSpacing: CGFloat = StudyLockSpacing.xs
     var verticalSpacing: CGFloat = StudyLockSpacing.xs
@@ -10,28 +75,8 @@ struct WrappingFlowLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var rowWidth: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var totalWidth: CGFloat = 0
-        var totalHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if rowWidth > 0 && rowWidth + horizontalSpacing + size.width > maxWidth {
-                totalWidth = max(totalWidth, rowWidth)
-                totalHeight += rowHeight + verticalSpacing
-                rowWidth = size.width
-                rowHeight = size.height
-            } else {
-                rowWidth = rowWidth == 0 ? size.width : rowWidth + horizontalSpacing + size.width
-                rowHeight = max(rowHeight, size.height)
-            }
-        }
-
-        totalWidth = max(totalWidth, rowWidth)
-        totalHeight += rowHeight
-        return CGSize(width: totalWidth, height: totalHeight)
+        let arrangement = computeArrangement(availableWidth: proposal.width, subviews: subviews)
+        return arrangement.totalSize
     }
 
     func placeSubviews(
@@ -40,27 +85,31 @@ struct WrappingFlowLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) {
-        var originX = bounds.minX
-        var originY = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if originX > bounds.minX && originX + size.width > bounds.maxX {
-                originX = bounds.minX
-                originY += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-
-            subview.place(
-                at: CGPoint(x: originX, y: originY),
+        let availableWidth = bounds.width.isFinite ? bounds.width : proposal.width
+        let arrangement = computeArrangement(availableWidth: availableWidth, subviews: subviews)
+        for item in arrangement.items {
+            subviews[item.index].place(
+                at: CGPoint(x: bounds.minX + item.origin.x, y: bounds.minY + item.origin.y),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(size)
+                proposal: ProposedViewSize(item.size)
             )
-
-            originX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
         }
+    }
+
+    private func computeArrangement(availableWidth: CGFloat?, subviews: Subviews) -> WrappingFlowGeometry.Arrangement {
+        let finiteWidth = availableWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
+        let childProposal: ProposedViewSize = if let finiteWidth {
+            ProposedViewSize(width: finiteWidth, height: nil)
+        } else {
+            .unspecified
+        }
+        let sizes = subviews.map { $0.sizeThatFits(childProposal) }
+        return WrappingFlowGeometry.arrange(
+            itemSizes: sizes,
+            availableWidth: finiteWidth,
+            horizontalSpacing: horizontalSpacing,
+            verticalSpacing: verticalSpacing
+        )
     }
 }
 
@@ -93,8 +142,18 @@ struct StudyLockScrollPage<Content: View>: View {
     }
 }
 
-/// Deterministic grid column calculations shared by adaptive screens and unit tests.
+/// Deterministic grid and toolbar breakpoints shared across responsive views and automated unit tests.
 enum ResponsiveGridMetrics {
+    static let browserCompactToolbarBreakpoint: CGFloat = 820
+
+    static let metricAdaptiveColumns: [GridItem] = [
+        GridItem(.adaptive(minimum: 205, maximum: 420), spacing: StudyLockSpacing.md, alignment: .top)
+    ]
+
+    static let cardAdaptiveColumns: [GridItem] = [
+        GridItem(.adaptive(minimum: 320, maximum: 560), spacing: StudyLockSpacing.md, alignment: .top)
+    ]
+
     static func metricColumnCount(forWidth availableWidth: CGFloat) -> Int {
         if availableWidth >= 960 { return 4 }
         if availableWidth >= 500 { return 2 }
@@ -105,6 +164,10 @@ enum ResponsiveGridMetrics {
         if availableWidth >= 1060 { return 3 }
         if availableWidth >= 660 { return 2 }
         return 1
+    }
+
+    static func usesCompactBrowserToolbar(forWidth availableWidth: CGFloat) -> Bool {
+        availableWidth < browserCompactToolbarBreakpoint
     }
 
     static func adaptiveColumns(count: Int, spacing: CGFloat = StudyLockSpacing.md) -> [GridItem] {

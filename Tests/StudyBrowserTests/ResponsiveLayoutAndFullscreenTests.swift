@@ -157,5 +157,118 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(ResponsiveGridMetrics.cardColumnCount(forWidth: 520), 1)
         XCTAssertEqual(ResponsiveGridMetrics.cardColumnCount(forWidth: 700), 2)
         XCTAssertEqual(ResponsiveGridMetrics.cardColumnCount(forWidth: 1120), 3)
+
+        XCTAssertTrue(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 536))
+        XCTAssertTrue(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 760))
+        XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 900))
+        XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1180))
+        XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1440))
+        XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1728))
+    }
+
+    func testWrappingFlowGeometryHandlesEmptyOversizedAndWrappedRows() {
+        let empty = WrappingFlowGeometry.arrange(
+            itemSizes: [],
+            availableWidth: 320,
+            horizontalSpacing: 8,
+            verticalSpacing: 8
+        )
+        XCTAssertEqual(empty.totalSize, .zero)
+        XCTAssertTrue(empty.items.isEmpty)
+
+        // Single oversized child must clamp to availableWidth instead of overflowing parent
+        let oversized = WrappingFlowGeometry.arrange(
+            itemSizes: [CGSize(width: 480, height: 28)],
+            availableWidth: 260,
+            horizontalSpacing: 8,
+            verticalSpacing: 8
+        )
+        XCTAssertEqual(oversized.totalSize.width, 260)
+        XCTAssertEqual(oversized.totalSize.height, 28)
+        XCTAssertEqual(oversized.items.first?.origin, .zero)
+        XCTAssertEqual(oversized.items.first?.size.width, 260)
+
+        // Multi-row wrap across narrow 240pt container
+        let items = [
+            CGSize(width: 110, height: 24),
+            CGSize(width: 110, height: 30),
+            CGSize(width: 90, height: 24)
+        ]
+        let wrapped = WrappingFlowGeometry.arrange(
+            itemSizes: items,
+            availableWidth: 240,
+            horizontalSpacing: 8,
+            verticalSpacing: 10
+        )
+        XCTAssertEqual(wrapped.items.count, 3)
+        XCTAssertEqual(wrapped.items[0].origin, CGPoint(x: 0, y: 0))
+        XCTAssertEqual(wrapped.items[1].origin, CGPoint(x: 118, y: 0))
+        // Row 1 maxHeight is 30 -> row 2 y = 30 + 10 = 40
+        XCTAssertEqual(wrapped.items[2].origin, CGPoint(x: 0, y: 40))
+        XCTAssertEqual(wrapped.totalSize, CGSize(width: 228, height: 64))
+        for item in wrapped.items {
+            XCTAssertLessThanOrEqual(item.origin.x + item.size.width, 240)
+        }
+
+        // Unconstrained (nil) proposal lays items on a single row
+        let unconstrained = WrappingFlowGeometry.arrange(
+            itemSizes: items,
+            availableWidth: nil,
+            horizontalSpacing: 8,
+            verticalSpacing: 10
+        )
+        XCTAssertEqual(unconstrained.items[2].origin.y, 0)
+        XCTAssertEqual(unconstrained.totalSize, CGSize(width: 110 + 8 + 110 + 8 + 90, height: 30))
+    }
+
+    @MainActor
+    func testNativeFullscreenBrowserImmersiveAndHTMLFullscreenRemainIndependent() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockFullscreenModes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let coordinator = try makeCoordinator(tempDir: tempDir)
+        let webView = coordinator.browserViewModel.resolveOrCreateWebView()
+
+        coordinator.selectedSection = .browser
+        coordinator.handleSectionSelectionChanged(to: .browser)
+        coordinator.setSidebarColumnState(.expanded)
+
+        // Mode B: Native macOS window fullscreen never mutates section, sidebar, or immersive state
+        coordinator.setNativeFullscreen(true)
+        XCTAssertTrue(coordinator.isNativeFullscreen)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertEqual(coordinator.selectedSection, .browser)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertTrue(coordinator.browserViewModel.resolveOrCreateWebView() === webView)
+
+        // Enter Mode A (Browser Immersive) while inside Native Fullscreen
+        coordinator.enterBrowserImmersive()
+        XCTAssertTrue(coordinator.isBrowserImmersive)
+        XCTAssertTrue(coordinator.isNativeFullscreen)
+        XCTAssertEqual(coordinator.sidebarColumnState, .collapsed)
+
+        // Mode C: HTML video fullscreen toggles independently inside Modes A + B
+        coordinator.browserViewModel.handleHTMLFullscreenStateChange(.inFullscreen)
+        XCTAssertTrue(coordinator.browserViewModel.isHTMLFullscreenActive)
+        XCTAssertTrue(coordinator.isBrowserImmersive)
+        XCTAssertTrue(coordinator.isNativeFullscreen)
+
+        coordinator.browserViewModel.handleHTMLFullscreenStateChange(.notInFullscreen)
+        XCTAssertFalse(coordinator.browserViewModel.isHTMLFullscreenActive)
+        XCTAssertTrue(coordinator.isBrowserImmersive)
+        XCTAssertTrue(coordinator.isNativeFullscreen)
+
+        // Exit Native Fullscreen preserves Browser Immersive & selectedSection
+        coordinator.setNativeFullscreen(false)
+        XCTAssertFalse(coordinator.isNativeFullscreen)
+        XCTAssertTrue(coordinator.isBrowserImmersive)
+        XCTAssertEqual(coordinator.selectedSection, .browser)
+
+        // Exit Browser Immersive restores expanded sidebar while preserving WKWebView instance
+        coordinator.exitBrowserImmersive(restoreSidebar: true)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertTrue(coordinator.browserViewModel.resolveOrCreateWebView() === webView)
     }
 }

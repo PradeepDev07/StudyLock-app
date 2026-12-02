@@ -156,31 +156,17 @@ struct AllowedAppsSectionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Allowed Applications")
-                        .font(StudyLockTypography.sectionTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Text("Configuration data only: actual blocking applies only when App Guard is enabled and supported.")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.secondaryText)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: StudyLockSpacing.sm) {
+                    allowedAppsHeaderTitle
+                    Spacer(minLength: StudyLockSpacing.sm)
+                    allowedAppsHeaderButtons
                 }
-                Spacer()
-                Button {
-                    showingInstalledPicker = true
-                } label: {
-                    Label("Choose Installed...", systemImage: "square.grid.2x2")
-                }
-                .buttonStyle(SecondaryActionButtonStyle())
-                .disabled(!isEditable)
 
-                Button {
-                    pickFromDisk()
-                } label: {
-                    Label("Browse...", systemImage: "folder.badge.plus")
+                VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                    allowedAppsHeaderTitle
+                    allowedAppsHeaderButtons
                 }
-                .buttonStyle(SecondaryActionButtonStyle())
-                .disabled(!isEditable)
             }
 
             if let localError {
@@ -282,6 +268,38 @@ struct AllowedAppsSectionEditor: View {
         }
     }
 
+    private var allowedAppsHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Allowed Applications")
+                .font(StudyLockTypography.sectionTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+            Text("Configuration data only: actual blocking applies only when App Guard is enabled and supported.")
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var allowedAppsHeaderButtons: some View {
+        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+            Button {
+                showingInstalledPicker = true
+            } label: {
+                Label("Choose Installed...", systemImage: "square.grid.2x2")
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable)
+
+            Button {
+                pickFromDisk()
+            } label: {
+                Label("Browse...", systemImage: "folder.badge.plus")
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable)
+        }
+    }
+
     private func addIncoming(_ incoming: [AllowedApplicationEntry]) {
         switch catalog.addApplications(incoming, to: allowedApplications) {
         case let .success(updated):
@@ -314,27 +332,20 @@ struct AllowedWebsitesSectionEditor: View {
                     .foregroundStyle(StudyLockTheme.secondaryText)
             }
 
-            HStack(spacing: StudyLockSpacing.xs) {
-                TextField("Domain or URL (e.g., developer.apple.com)", text: $domainInput)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(!isEditable)
-                    .onChange(of: domainInput) { _, _ in
-                        validationError = nil
-                    }
-                    .onSubmit(addWebsiteFromInput)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudyLockSpacing.xs) {
+                    websiteDomainField
+                    matchingPolicyPicker
+                    addWebsiteButton
+                }
 
-                Picker("Matching", selection: $selectedPolicy) {
-                    ForEach(SubdomainMatchingPolicy.allCases) { policy in
-                        Text(policy.title).tag(policy)
+                VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                    websiteDomainField
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+                        matchingPolicyPicker
+                        addWebsiteButton
                     }
                 }
-                .labelsHidden()
-                .frame(width: 170)
-                .disabled(!isEditable)
-
-                Button("Add Website", action: addWebsiteFromInput)
-                    .buttonStyle(SecondaryActionButtonStyle())
-                    .disabled(!isEditable || domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             if case let .success(preview) = WebsiteNormalization.normalizeAllowlistInput(domainInput) {
@@ -394,6 +405,34 @@ struct AllowedWebsitesSectionEditor: View {
                 }
             }
         }
+    }
+
+    private var websiteDomainField: some View {
+        TextField("Domain or URL (e.g., developer.apple.com)", text: $domainInput)
+            .textFieldStyle(.roundedBorder)
+            .frame(minWidth: 180, maxWidth: .infinity)
+            .disabled(!isEditable)
+            .onChange(of: domainInput) { _, _ in
+                validationError = nil
+            }
+            .onSubmit(addWebsiteFromInput)
+    }
+
+    private var matchingPolicyPicker: some View {
+        Picker("Matching", selection: $selectedPolicy) {
+            ForEach(SubdomainMatchingPolicy.allCases) { policy in
+                Text(policy.title).tag(policy)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 170)
+        .disabled(!isEditable)
+    }
+
+    private var addWebsiteButton: some View {
+        Button("Add Website", action: addWebsiteFromInput)
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable || domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private func addWebsiteFromInput() {

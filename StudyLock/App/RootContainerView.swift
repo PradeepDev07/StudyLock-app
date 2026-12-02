@@ -1,3 +1,4 @@
+import AppKit
 import SwiftData
 import SwiftUI
 
@@ -41,6 +42,13 @@ struct RootContainerView: View {
         .onChange(of: coordinator.selectedSection) { _, newValue in
             coordinator.handleSectionSelectionChanged(to: newValue)
         }
+        .background(
+            NativeWindowFullscreenBridge { isFullScreen in
+                coordinator.setNativeFullscreen(isFullScreen)
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        )
         .alert(
             "Storage Initialization Notice",
             isPresented: Binding(
@@ -216,7 +224,7 @@ struct RootContainerView: View {
         let restrictionSummary = coordinator.restrictionEngine.statusSummary
         let restrictionTone: BadgeTone = switch restrictionSummary.tone {
         case .active: .success
-        case .partial, .browserOnly: .accent
+        case .partial, .browserOnly: .brand
         case .authorizationRequired, .unsupported, .configuredOnly, .uncertain: .warning
         case .failed, .recoveryRequired, .deactivationFailed: .danger
         case .unrestricted: .neutral
@@ -226,7 +234,7 @@ struct RootContainerView: View {
             StatusBadge(
                 title: coordinator.currentState.displayTitle,
                 systemImage: coordinator.isSessionLocked ? "lock.fill" : "lock.open",
-                tone: coordinator.isSessionLocked ? .accent : .neutral
+                tone: coordinator.isSessionLocked ? .brand : .neutral
             )
 
             StatusBadge(
@@ -241,6 +249,7 @@ struct RootContainerView: View {
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.tertiaryText)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
         .padding(StudyLockSpacing.sm)
@@ -287,6 +296,102 @@ struct RootContainerView: View {
         case .settings:
             StudyLockScrollPage(maxContentWidth: 1120) {
                 SettingsView(coordinator: coordinator)
+            }
+        }
+    }
+}
+
+private struct NativeWindowFullscreenBridge: NSViewRepresentable {
+    let onFullscreenChange: @MainActor (Bool) -> Void
+
+    func makeCoordinator() -> Observer {
+        Observer(onFullscreenChange: onFullscreenChange)
+    }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.onWindowChange = { [weak obs = context.coordinator] window in
+            obs?.attach(to: window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        context.coordinator.onFullscreenChange = onFullscreenChange
+        context.coordinator.attach(to: nsView.window)
+    }
+
+    final class BridgeView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+
+    @MainActor
+    final class Observer: NSObject {
+        var onFullscreenChange: @MainActor (Bool) -> Void
+        private weak var observedWindow: NSWindow?
+
+        init(onFullscreenChange: @escaping @MainActor (Bool) -> Void) {
+            self.onFullscreenChange = onFullscreenChange
+            super.init()
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        func attach(to window: NSWindow?) {
+            guard observedWindow !== window else { return }
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            observedWindow = window
+
+            guard let window else {
+                onFullscreenChange(false)
+                return
+            }
+
+            onFullscreenChange(window.styleMask.contains(.fullScreen))
+
+            center.addObserver(
+                self,
+                selector: #selector(handleWillOrDidEnterFullScreen),
+                name: NSWindow.willEnterFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleWillOrDidEnterFullScreen),
+                name: NSWindow.didEnterFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleWillOrDidExitFullScreen),
+                name: NSWindow.willExitFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleWillOrDidExitFullScreen),
+                name: NSWindow.didExitFullScreenNotification,
+                object: window
+            )
+        }
+
+        @objc nonisolated private func handleWillOrDidEnterFullScreen(_ notification: Notification) {
+            Task { @MainActor [weak self] in
+                self?.onFullscreenChange(true)
+            }
+        }
+
+        @objc nonisolated private func handleWillOrDidExitFullScreen(_ notification: Notification) {
+            Task { @MainActor [weak self] in
+                self?.onFullscreenChange(false)
             }
         }
     }

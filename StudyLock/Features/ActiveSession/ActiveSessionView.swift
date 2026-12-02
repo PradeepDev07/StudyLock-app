@@ -58,55 +58,16 @@ struct ActiveSessionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.xl) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                    StatusBadge(
-                        title: "Active Session",
-                        systemImage: "timer",
-                        tone: .brand
-                    )
-
-                    Text(session.name)
-                        .font(StudyLockTypography.pageTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                        .padding(.top, StudyLockSpacing.xxs)
-
-                    if !session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(session.goal)
-                            .font(StudyLockTypography.body)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: StudyLockSpacing.md) {
+                    activeSessionHeaderTitle
+                    Spacer(minLength: StudyLockSpacing.md)
+                    activeSessionHeaderControls
                 }
 
-                Spacer()
-
-                HStack(spacing: StudyLockSpacing.xs) {
-                    StatusBadge(
-                        title: engine.integrityStatus.displayTitle,
-                        systemImage: integrityBadgeIcon,
-                        tone: integrityBadgeTone
-                    )
-
-                    StatusBadge(
-                        title: coordinator.guardianService.isConfigured ? "Guardian Protected" : "No Guardian Configured",
-                        systemImage: coordinator.guardianService.isConfigured ? "lock.shield.fill" : "shield.slash",
-                        tone: coordinator.guardianService.isConfigured ? .success : .neutral
-                    )
-
-                    if let snapshot {
-                        StatusBadge(
-                            title: "Snapshot: \(snapshot.environmentName)",
-                            systemImage: "camera.aperture",
-                            tone: .neutral
-                        )
-                    }
-
-                    Button {
-                        coordinator.openStudyBrowser()
-                    } label: {
-                        Label("Open Study Browser", systemImage: "globe")
-                    }
-                    .buttonStyle(PrimaryActionButtonStyle())
+                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                    activeSessionHeaderTitle
+                    activeSessionHeaderControls
                 }
             }
 
@@ -140,7 +101,7 @@ struct ActiveSessionView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            HStack(spacing: StudyLockSpacing.md) {
+            LazyVGrid(columns: ResponsiveGridMetrics.metricAdaptiveColumns, spacing: StudyLockSpacing.md) {
                 MetricTileView(
                     title: "Started At",
                     value: startedAtText,
@@ -209,6 +170,60 @@ struct ActiveSessionView: View {
         }
     }
 
+    private var activeSessionHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            StatusBadge(
+                title: "Active Session",
+                systemImage: "timer",
+                tone: .brand
+            )
+
+            Text(session.name)
+                .font(StudyLockTypography.pageTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, StudyLockSpacing.xxs)
+
+            if !session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(session.goal)
+                    .font(StudyLockTypography.body)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var activeSessionHeaderControls: some View {
+        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+            StatusBadge(
+                title: engine.integrityStatus.displayTitle,
+                systemImage: integrityBadgeIcon,
+                tone: integrityBadgeTone
+            )
+
+            StatusBadge(
+                title: coordinator.guardianService.isConfigured ? "Guardian Protected" : "No Guardian Configured",
+                systemImage: coordinator.guardianService.isConfigured ? "lock.shield.fill" : "shield.slash",
+                tone: coordinator.guardianService.isConfigured ? .success : .neutral
+            )
+
+            if let snapshot {
+                StatusBadge(
+                    title: "Snapshot: \(snapshot.environmentName)",
+                    systemImage: "camera.aperture",
+                    tone: .neutral
+                )
+            }
+
+            Button {
+                coordinator.openStudyBrowser()
+            } label: {
+                Label("Open Study Browser", systemImage: "globe")
+            }
+            .buttonStyle(PrimaryActionButtonStyle())
+        }
+    }
+
     private var isIntegrityFailed: Bool {
         if case .failed = engine.integrityStatus { return true }
         return false
@@ -242,7 +257,7 @@ struct ActiveSessionView: View {
                 .font(StudyLockTypography.caption)
                 .foregroundStyle(StudyLockTheme.secondaryText)
 
-                HStack(spacing: StudyLockSpacing.sm) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
                     Button("Re-engage Supported Restrictions") {
                         engine.reengageUncertainRestrictions()
                     }
@@ -275,57 +290,73 @@ struct ActiveSessionView: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: StudyLockSpacing.lg) {
-                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
-                        Text("Allowed Applications (\(apps.count) + StudyLock)")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-
-                        if apps.isEmpty {
-                            Text("StudyLock only")
-                                .font(StudyLockTypography.body)
-                                .foregroundStyle(StudyLockTheme.tertiaryText)
-                        } else {
-                            ForEach(apps) { app in
-                                HStack(spacing: StudyLockSpacing.xs) {
-                                    ApplicationIconView(entry: app, catalog: coordinator.applicationCatalog, size: 18)
-                                    Text(app.displayName)
-                                        .font(StudyLockTypography.bodyMedium)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
-                                }
-                            }
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudyLockSpacing.lg) {
+                        allowedAppsSnapshotColumn(apps: apps)
+                        allowedWebsitesSnapshotColumn(websites: websites)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
-                        Text("Allowed Websites (\(websites.count))")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-
-                        if websites.isEmpty {
-                            Text("None (Study Browser blocks all external domains)")
-                                .font(StudyLockTypography.body)
-                                .foregroundStyle(StudyLockTheme.tertiaryText)
-                        } else {
-                            ForEach(websites) { site in
-                                HStack(spacing: StudyLockSpacing.xs) {
-                                    Image(systemName: "globe")
-                                        .foregroundStyle(StudyLockTheme.activeEmerald)
-                                    Text(site.domain)
-                                        .font(StudyLockTypography.monoCode)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
-                                    Text("(\(site.effectiveSubdomainPolicy.badgeTitle))")
-                                        .font(StudyLockTypography.caption)
-                                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                                }
-                            }
-                        }
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
+                        allowedAppsSnapshotColumn(apps: apps)
+                        allowedWebsitesSnapshotColumn(websites: websites)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+    }
+
+    private func allowedAppsSnapshotColumn(apps: [AllowedApplicationEntry]) -> some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+            Text("Allowed Applications (\(apps.count) + StudyLock)")
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+
+            if apps.isEmpty {
+                Text("StudyLock only")
+                    .font(StudyLockTypography.body)
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
+            } else {
+                ForEach(apps) { app in
+                    HStack(spacing: StudyLockSpacing.xs) {
+                        ApplicationIconView(entry: app, catalog: coordinator.applicationCatalog, size: 18)
+                        Text(app.displayName)
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func allowedWebsitesSnapshotColumn(websites: [AllowedWebsiteEntry]) -> some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+            Text("Allowed Websites (\(websites.count))")
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+
+            if websites.isEmpty {
+                Text("None (Study Browser blocks all external domains)")
+                    .font(StudyLockTypography.body)
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
+            } else {
+                ForEach(websites) { site in
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: 2) {
+                        HStack(spacing: StudyLockSpacing.xs) {
+                            Image(systemName: "globe")
+                                .foregroundStyle(StudyLockTheme.activeEmerald)
+                            Text(site.domain)
+                                .font(StudyLockTypography.monoCode)
+                                .foregroundStyle(StudyLockTheme.primaryText)
+                        }
+                        Text("(\(site.effectiveSubdomainPolicy.badgeTitle))")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.tertiaryText)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var blockedEventsCard: some View {
@@ -357,33 +388,51 @@ struct ActiveSessionView: View {
 
     private var sessionActionsCard: some View {
         CardContainer(padding: StudyLockSpacing.md) {
-            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                Image(systemName: "shield.checkered")
-                    .font(.system(size: 16))
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Session & Environment Lifecycle")
-                        .font(StudyLockTypography.bodyMedium)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Text(
-                        allowsEarlyCancellation
-                            ? "Restrictions automatically deactivate and restore your environment when the timer finishes or if you cancel the session."
-                            : "The selected restriction policy disables early cancellation in this view until the session timer completes."
-                    )
-                    .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                    sessionActionsInfo
+                    Spacer(minLength: StudyLockSpacing.sm)
+                    sessionCancelButton
                 }
 
-                Spacer()
-
-                if allowsEarlyCancellation {
-                    Button("Cancel Session") {
-                        showingCancelConfirm = true
-                    }
-                    .buttonStyle(DestructiveActionButtonStyle())
+                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                    sessionActionsInfo
+                    sessionCancelButton
                 }
             }
+        }
+    }
+
+    private var sessionActionsInfo: some View {
+        HStack(alignment: .top, spacing: StudyLockSpacing.md) {
+            Image(systemName: "shield.checkered")
+                .font(.system(size: 16))
+                .foregroundStyle(StudyLockTheme.primaryAccent)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Session & Environment Lifecycle")
+                    .font(StudyLockTypography.bodyMedium)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                Text(
+                    allowsEarlyCancellation
+                        ? "Restrictions automatically deactivate and restore your environment when the timer finishes or if you cancel the session."
+                        : "The selected restriction policy disables early cancellation in this view until the session timer completes."
+                )
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sessionCancelButton: some View {
+        if allowsEarlyCancellation {
+            Button("Cancel Session") {
+                showingCancelConfirm = true
+            }
+            .buttonStyle(DestructiveActionButtonStyle())
         }
     }
 }

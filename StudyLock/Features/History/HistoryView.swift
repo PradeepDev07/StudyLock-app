@@ -27,7 +27,7 @@ struct HistoryView: View {
             }
 
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 210, maximum: 420), spacing: StudyLockSpacing.md, alignment: .top)],
+                columns: ResponsiveGridMetrics.metricAdaptiveColumns,
                 spacing: StudyLockSpacing.md
             ) {
                 MetricTileView(

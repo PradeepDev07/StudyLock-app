@@ -25,11 +25,11 @@ struct DashboardView: View {
     }
 
     private var metricGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 205, maximum: 420), spacing: StudyLockSpacing.md, alignment: .top)]
+        ResponsiveGridMetrics.metricAdaptiveColumns
     }
 
     private var cardGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 320, maximum: 560), spacing: StudyLockSpacing.md, alignment: .top)]
+        ResponsiveGridMetrics.cardAdaptiveColumns
     }
 
     var body: some View {

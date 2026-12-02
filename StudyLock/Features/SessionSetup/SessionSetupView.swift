@@ -127,24 +127,41 @@ struct SessionSetupView: View {
     }
 
     private var headerBar: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                Text("Configure Study Session")
-                    .font(StudyLockTypography.pageTitle)
-                    .foregroundStyle(StudyLockTheme.primaryText)
-
-                if let presetName = coordinator.sessionDraft.sourcePresetName {
-                    Text("Loaded from: \(presetName)")
-                        .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.accentText)
-                } else {
-                    Text("Choose a study environment, duration, and restriction policy.")
-                        .font(StudyLockTypography.body)
-                        .foregroundStyle(StudyLockTheme.secondaryText)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                setupHeaderTitle
+                Spacer(minLength: StudyLockSpacing.sm)
+                setupHeaderActions
             }
-            Spacer()
 
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                setupHeaderTitle
+                setupHeaderActions
+            }
+        }
+    }
+
+    private var setupHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            Text("Configure Study Session")
+                .font(StudyLockTypography.pageTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+
+            if let presetName = coordinator.sessionDraft.sourcePresetName {
+                Text("Loaded from: \(presetName)")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.accentText)
+            } else {
+                Text("Choose a study environment, duration, and restriction policy.")
+                    .font(StudyLockTypography.body)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var setupHeaderActions: some View {
+        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
             Button("Manage Environments") {
                 coordinator.selectedSection = .environments
             }
@@ -161,38 +178,53 @@ struct SessionSetupView: View {
     private var environmentSelectionCard: some View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                HStack {
-                    Text("Study Environment")
-                        .font(StudyLockTypography.sectionTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Spacer()
-                    if !coordinator.environments.isEmpty {
-                        Picker("Study Environment", selection: Binding<UUID?>(
-                            get: { coordinator.sessionDraft.environmentID },
-                            set: { newID in
-                                if let newID, let env = coordinator.environments.first(where: { $0.id == newID }) {
-                                    coordinator.selectEnvironment(env, applyToDraft: true)
-                                }
-                            }
-                        )) {
-                            if coordinator.sessionDraft.environmentID == nil {
-                                Text("Custom / Preset Draft").tag(Optional<UUID>.none)
-                            }
-                            ForEach(coordinator.environments) { env in
-                                Text(env.isDefault ? "\(env.name) (Default)" : env.name)
-                                    .tag(Optional(env.id))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 260)
-                        .disabled(!isEditable)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text("Study Environment")
+                            .font(StudyLockTypography.sectionTitle)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Spacer()
+                        environmentPicker
+                    }
+
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        Text("Study Environment")
+                            .font(StudyLockTypography.sectionTitle)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        environmentPicker
                     }
                 }
 
                 Text("When the session starts, StudyLock captures an immutable snapshot of this environment so later environment edits do not affect your active session.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var environmentPicker: some View {
+        if !coordinator.environments.isEmpty {
+            Picker("Study Environment", selection: Binding<UUID?>(
+                get: { coordinator.sessionDraft.environmentID },
+                set: { newID in
+                    if let newID, let env = coordinator.environments.first(where: { $0.id == newID }) {
+                        coordinator.selectEnvironment(env, applyToDraft: true)
+                    }
+                }
+            )) {
+                if coordinator.sessionDraft.environmentID == nil {
+                    Text("Custom / Preset Draft").tag(Optional<UUID>.none)
+                }
+                ForEach(coordinator.environments) { env in
+                    Text(env.isDefault ? "\(env.name) (Default)" : env.name)
+                        .tag(Optional(env.id))
+                }
+            }
+            .labelsHidden()
+            .frame(minWidth: 200, maxWidth: 280)
+            .disabled(!isEditable)
         }
     }
 
@@ -226,7 +258,7 @@ struct SessionSetupView: View {
                         .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.secondaryText)
 
-                    HStack(spacing: StudyLockSpacing.xs) {
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
                         ForEach(durationPresets, id: \.self) { minutes in
                             let selected = coordinator.sessionDraft.durationMinutes == minutes
                             Button("\(minutes) min") {
@@ -236,8 +268,6 @@ struct SessionSetupView: View {
                             .buttonStyle(SecondaryActionButtonStyle(isSelected: selected))
                             .disabled(!isEditable)
                         }
-
-                        Spacer()
 
                         HStack(spacing: StudyLockSpacing.xs) {
                             Text("Custom (min):")
@@ -277,7 +307,10 @@ struct SessionSetupView: View {
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
-                HStack(spacing: StudyLockSpacing.sm) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 170, maximum: 300), spacing: StudyLockSpacing.sm, alignment: .top)],
+                    spacing: StudyLockSpacing.sm
+                ) {
                     ForEach(RestrictionPolicyPreset.allCases) { preset in
                         let isSelected = activePolicy.preset == preset
                         Button {
@@ -383,15 +416,28 @@ struct SessionSetupView: View {
     }
 
     private func summaryRow(label: String, value: String) -> some View {
-        HStack(alignment: .top) {
-            Text(label)
-                .font(StudyLockTypography.caption)
-                .foregroundStyle(StudyLockTheme.secondaryText)
-                .frame(width: 120, alignment: .leading)
-            Text(value)
-                .font(StudyLockTypography.bodyMedium)
-                .foregroundStyle(StudyLockTheme.primaryText)
-            Spacer()
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudyLockSpacing.sm) {
+                Text(label)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .frame(width: 120, alignment: .leading)
+                Text(value)
+                    .font(StudyLockTypography.bodyMedium)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                Text(value)
+                    .font(StudyLockTypography.bodyMedium)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -404,7 +450,7 @@ struct SessionSetupView: View {
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .padding(.top, StudyLockSpacing.xs)
 
-                    HStack(spacing: StudyLockSpacing.sm) {
+                    WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
                         ForEach(DevelopmentDurationOption.allCases) { option in
                             Button {
                                 coordinator.startSession(durationSecondsOverride: option.durationSeconds)
@@ -417,7 +463,7 @@ struct SessionSetupView: View {
                     }
                 }
             } label: {
-                HStack(spacing: StudyLockSpacing.sm) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xxs) {
                     StatusBadge(
                         title: "DEV / TESTING ONLY",
                         systemImage: "wrench.and.screwdriver.fill",
@@ -442,33 +488,49 @@ struct SessionSetupView: View {
                     }
                 }
 
-                HStack {
-                    Button("Save as Custom Preset") {
-                        saveDraftAsPreset()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudyLockSpacing.sm) {
+                        savePresetButton
+                        Spacer(minLength: StudyLockSpacing.sm)
+                        sessionStartActionButtons
                     }
-                    .buttonStyle(SecondaryActionButtonStyle())
-                    .disabled(!isEditable || !validationErrors.isEmpty)
 
-                    Spacer()
-
-                    if preflightStatusSummary.tone == .authorizationRequired {
-                        Button("Start Unrestricted Session") {
-                            coordinator.startExplicitlyUnrestrictedSession()
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                        savePresetButton
+                        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
+                            sessionStartActionButtons
                         }
-                        .buttonStyle(SecondaryActionButtonStyle())
-                        .disabled(!isEditable || !validationErrors.isEmpty)
                     }
-
-                    Button {
-                        coordinator.startSession()
-                    } label: {
-                        Label("Start Study Session", systemImage: "play.fill")
-                    }
-                    .buttonStyle(PrimaryActionButtonStyle(tint: StudyLockTheme.activeEmerald))
-                    .disabled(!isEditable || !validationErrors.isEmpty)
                 }
             }
         }
+    }
+
+    private var savePresetButton: some View {
+        Button("Save as Custom Preset") {
+            saveDraftAsPreset()
+        }
+        .buttonStyle(SecondaryActionButtonStyle())
+        .disabled(!isEditable || !validationErrors.isEmpty)
+    }
+
+    @ViewBuilder
+    private var sessionStartActionButtons: some View {
+        if preflightStatusSummary.tone == .authorizationRequired {
+            Button("Start Unrestricted Session") {
+                coordinator.startExplicitlyUnrestrictedSession()
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable || !validationErrors.isEmpty)
+        }
+
+        Button {
+            coordinator.startSession()
+        } label: {
+            Label("Start Study Session", systemImage: "play.fill")
+        }
+        .buttonStyle(PrimaryActionButtonStyle())
+        .disabled(!isEditable || !validationErrors.isEmpty)
     }
 
     private func saveDraftAsPreset() {

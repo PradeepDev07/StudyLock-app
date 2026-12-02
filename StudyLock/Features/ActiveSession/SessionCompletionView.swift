@@ -58,7 +58,7 @@ struct SessionCompletionView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            HStack(spacing: StudyLockSpacing.md) {
+            LazyVGrid(columns: ResponsiveGridMetrics.metricAdaptiveColumns, spacing: StudyLockSpacing.md) {
                 MetricTileView(
                     title: "Actual Focused Time",
                     value: DurationFormatting.humanDuration(seconds: session.actualFocusedSeconds),
@@ -72,7 +72,7 @@ struct SessionCompletionView: View {
                     value: startText,
                     subtitle: "Session start",
                     systemImage: "play.fill",
-                    tone: .accent
+                    tone: .brand
                 )
 
                 MetricTileView(
@@ -84,13 +84,11 @@ struct SessionCompletionView: View {
                 )
             }
 
-            HStack {
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
                 Button("View Session History") {
                     coordinator.dismissCompletedSession(goToHistory: true)
                 }
                 .buttonStyle(SecondaryActionButtonStyle())
-
-                Spacer()
 
                 Button("Back to Dashboard") {
                     coordinator.dismissCompletedSession(goToHistory: false)
