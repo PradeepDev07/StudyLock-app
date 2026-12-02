@@ -467,6 +467,21 @@ struct SettingsView: View {
                 Text("• Honest Administrator Limits: StudyLock cannot stop kill -9, Activity Monitor Force Quit, launchctl bootout, or Keychain Access deletions by a macOS administrator. For stronger OS-level enforcement, run study sessions from a Standard (non-admin) macOS account with System Settings > Screen Time.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
+
+                Divider()
+
+                HStack {
+                    Text("Installed Build:")
+                        .font(StudyLockTypography.captionBold)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                    Text(AppVersionInfo.current().formattedDisplay)
+                        .font(StudyLockTypography.monoSmall)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    Text("com.studylock.app (arm64)")
+                        .font(StudyLockTypography.monoSmall)
+                        .foregroundStyle(StudyLockTheme.secondaryText)
+                }
             }
         }
     }

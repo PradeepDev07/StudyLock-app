@@ -45,7 +45,7 @@
 - [x] Add restriction state machine, capability, authorization, provider, and session-integration unit tests
 - [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 
-## Phase 5 — Accountability, Anti-Bypass, Recovery & Reliability Hardening (Implemented; Pending CI & Manual Mac Verification)
+## Phase 5 — Accountability, Anti-Bypass, Recovery & Reliability Hardening (CI Verified; Manual Mac Verification Pending)
 - [x] Implement `PasswordHasher` (PBKDF2-HMAC-SHA256, 310,000 iterations, 32-byte salt, constant-time compare, buffer zeroization) & `RecoveryKeyGenerator` (24-char 120-bit key)
 - [x] Implement `LegacyMacOSKeychainStore` behind testable `KeychainCredentialStoring`
 - [x] Implement `GuardianAuthorizationService` (setup, confirmation, verification, password change, recovery-key reset/regeneration, removal)
@@ -54,9 +54,33 @@
 - [x] Harden `RestrictionEngine` & `SessionEngine` with `.uncertain` restriction state and provider health reconciliation
 - [x] Implement `SecurityAuditLog` (HMAC-chained tamper-evident event trail with zero secret/URL leakage)
 - [x] Evaluate and implement opt-in `WatchdogService` (`~/Library/LaunchAgents/com.studylock.watchdog.plist` with `PathState` `KeepAlive`, `ThrottleInterval = 15`, `WatchdogLoopGuard`, and clean removal)
-- [x] Implement Guardian Setup/Auth/Audit/Watchdog UI and add comprehensive `Tests/SecurityTests/`
+- [x] Implement Guardian Setup/Auth/Audit/Watchdog UI and add comprehensive `Tests/SecurityTests/` (`77/77` CI tests passing in run `#46678578236`)
 - [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 
-## Phase 6 — Release Packaging & Signing
-- [ ] Add GitHub Release packaging workflow (`v*` tags -> `StudyLock-arm64.zip` + SHA-256)
-- [ ] Add optional self-signed `.p12` CI signing workflow configuration via GitHub Secrets
+## Phase 6 — Release Packaging, Code Signing & GitHub Release Automation (Implemented Locally; Pending Push & CI Verification)
+- [x] Audit signing, entitlements, Hardened Runtime, notarization, and persistent storage (`Documentation/PHASE_6_RELEASE_PLAN.md`)
+- [x] Implement single-source versioning (`VERSION`, `project.yml`, `scripts/resolve-version.sh`, `AppVersionInfo`, `Tests/SystemTests/ReleaseVersionTests.swift`)
+- [x] Implement dual-mode release verification, signing, conditional `notarytool` notarization/stapling, ZIP validation & release notes scripts (`scripts/`)
+- [x] Create tag-triggered GitHub Release workflow (`.github/workflows/release.yml` on `v*` tags + `workflow_dispatch`) and align `.github/workflows/macos-ci.yml`
+- [x] Write release, installation, upgrade, uninstallation, and checklist documentation (`Documentation/`)
+- [ ] Commit, push to GitHub, verify `StudyLock macOS CI` + `release.yml` (`workflow_dispatch` dry run with `v1.0.0-beta.1`), and record CI artifacts in `BUILD_STATUS.md`
+
+## Phase 6.1 — Real Mac Installation & Upgrade Verification (Hard Gate Before Phase 7)
+- [ ] Verify SHA-256 checksum, `arm64` binary architecture, `codesign --verify --deep --strict`, and Gatekeeper flow on physical Mac (`MacBookAir10,1`, `macOS 26.6.2`)
+- [ ] Verify fresh installation in `/Applications/StudyLock.app` and `Installed Build` version display in Settings
+- [ ] Verify live Legacy Keychain ACL behavior, Watchdog `launchd` crash relaunch (`kill -9`), and sleep/wake recovery
+- [ ] Verify non-destructive upgrade preservation of Study Environments, History, `security_audit.json`, and Keychain `com.studylock.app.security` across app replacement
+- [ ] Verify safe uninstallation procedure (`Documentation/UNINSTALLATION.md`)
+- [ ] Tag and publish initial prerelease `v1.0.0-beta.1` only after Phase 6 CI and Phase 6.1 hardware checks pass
+
+## Phase 7 — Product Polish & UX Completion
+- [ ] Refine onboarding, Settings, Study Browser, and Guardian modal UX ergonomics informed by Phase 6.1 hardware feedback
+- [ ] Review scheduled session UX (`Coming Later`) and accessibility/keyboard-navigation polish
+
+## Phase 8 — Private Beta Testing
+- [ ] Distribute prerelease (`v1.0.0-beta.*`) to controlled beta testers (`Documentation/RELEASE_CHECKLIST.md`)
+- [ ] Triage crash recovery, Keychain ACL, and restriction reliability feedback
+
+## Phase 9 — Public Release
+- [ ] Provision Developer ID Application certificate + Apple Notarization credentials in GitHub Actions secrets
+- [ ] Tag and publish notarized, Gatekeeper-accepted `v1.0.0` release

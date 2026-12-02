@@ -15,6 +15,9 @@ settings:
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_STYLE: Manual
     ENABLE_HARDENED_RUNTIME: NO
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    STUDYLOCK_RELEASE_TAG: "$(MARKETING_VERSION)"
 
 targets:
   StudyLock:
@@ -31,8 +34,9 @@ targets:
         CFBundleName: $(PRODUCT_NAME)
         CFBundleDisplayName: StudyLock
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        StudyLockReleaseTag: "$(STUDYLOCK_RELEASE_TAG)"
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSPrincipalClass: NSApplication

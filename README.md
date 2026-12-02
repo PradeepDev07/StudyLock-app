@@ -17,6 +17,12 @@
 - **Manual Hardware Smoke Test Pending:** Live GUI, Legacy Keychain ACL prompts, `NSOpenPanel`, `launchctl` Watchdog relaunch, physical lid-close sleep/wake, and live external browser blocking require manual verification using [MANUAL_VERIFICATION_CHECKLIST.md](Documentation/MANUAL_VERIFICATION_CHECKLIST.md).
 
 ## Honest Scope & Documentation
+- [PHASE_6_RELEASE_PLAN.md](Documentation/PHASE_6_RELEASE_PLAN.md) — Phase 6 release, signing, notarization, and versioning plan
+- [RELEASE_PROCESS.md](Documentation/RELEASE_PROCESS.md) — Release workflow, optional GitHub secrets, and tagging guide
+- [INSTALLATION.md](Documentation/INSTALLATION.md) — Download, SHA-256 verification, and Gatekeeper setup
+- [UPGRADE_GUIDE.md](Documentation/UPGRADE_GUIDE.md) — Non-destructive upgrade and Keychain preservation guide
+- [UNINSTALLATION.md](Documentation/UNINSTALLATION.md) — Safe LaunchAgent, binary, and optional data/Keychain cleanup
+- [RELEASE_CHECKLIST.md](Documentation/RELEASE_CHECKLIST.md) — Pre-tag, CI, and post-release verification checklist
 - [PHASE_5_IMPLEMENTATION_PLAN.md](Documentation/PHASE_5_IMPLEMENTATION_PLAN.md) — Phase 5 audit and implementation plan
 - [PHASE_5_SECURITY_ARCHITECTURE.md](Documentation/PHASE_5_SECURITY_ARCHITECTURE.md) — Guardian, Keychain, rate limiter, integrity, audit, and watchdog design
 - [SECURITY_LIMITATIONS.md](Documentation/SECURITY_LIMITATIONS.md) — Honest threat model, Keychain ACLs, and macOS administrator limits

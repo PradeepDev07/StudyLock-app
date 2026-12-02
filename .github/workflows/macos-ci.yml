@@ -7,6 +7,8 @@ on:
     paths:
       - 'StudyLock/**'
       - 'Tests/**'
+      - 'scripts/**'
+      - 'VERSION'
       - 'project.yml'
       - '.github/workflows/macos-ci.yml'
   pull_request:
@@ -14,6 +16,8 @@ on:
     paths:
       - 'StudyLock/**'
       - 'Tests/**'
+      - 'scripts/**'
+      - 'VERSION'
       - 'project.yml'
       - '.github/workflows/macos-ci.yml'
 
@@ -25,6 +29,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Inspect macOS toolchain
         run: |
@@ -33,6 +39,12 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
           swift --version
+
+      - name: Validate release scripts and resolve base version
+        id: version
+        run: |
+          bash -n scripts/*.sh
+          ./scripts/resolve-version.sh
 
       - name: Install XcodeGen
         env:
@@ -53,7 +65,10 @@ jobs:
             -scheme StudyLock \
             -destination 'platform=macOS,arch=arm64' \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="${{ steps.version.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build_number }}" \
+            STUDYLOCK_RELEASE_TAG="${{ steps.version.outputs.release_tag }}"
 
       - name: Build Release App
         run: |
@@ -65,17 +80,20 @@ jobs:
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="${{ steps.version.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build_number }}" \
+            STUDYLOCK_RELEASE_TAG="${{ steps.version.outputs.release_tag }}"
 
-      - name: Ad-hoc Sign & Package App Bundle
-        run: |
-          APP_PATH="build/DerivedData/Build/Products/Release/StudyLock.app"
-          test -d "$APP_PATH"
-          codesign --force --deep --sign - --entitlements StudyLock/Resources/StudyLock.entitlements "$APP_PATH"
-          codesign --verify --strict --verbose=2 "$APP_PATH"
-          mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/StudyLock-arm64.zip"
-          shasum -a 256 "dist/StudyLock-arm64.zip" | tee "dist/StudyLock-arm64.zip.sha256"
+      - name: Verify, Ad-hoc Sign & Package App Bundle
+        env:
+          EXPECTED_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          EXPECTED_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          ARCHIVE_BASENAME: StudyLock-arm64
+          METADATA_BASENAME: release-metadata.json
+          SIGNING_MODE: adhoc
+        run: ./scripts/verify-and-package-release.sh
 
       - name: Upload StudyLock Artifact
         uses: actions/upload-artifact@v4
@@ -84,4 +102,5 @@ jobs:
           path: |
             dist/StudyLock-arm64.zip
             dist/StudyLock-arm64.zip.sha256
+            dist/release-metadata.json
           retention-days: 30

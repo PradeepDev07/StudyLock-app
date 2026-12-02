@@ -65,6 +65,14 @@
 - [ ] Open **Settings > View Audit Events** and verify chronological events, valid HMAC chain badge, and zero plaintext passwords, recovery keys, or URLs.
 - [ ] Enable **Optional Relaunch Watchdog** in **Settings**, verify `~/Library/LaunchAgents/com.studylock.watchdog.plist` is created and macOS Login Items notification is transparent, start a session, `kill -9` StudyLock, confirm `launchd` reopens StudyLock (~15s throttle) and recovers the session; then complete the session and click **Disable & Remove Watchdog Plist** to verify clean removal.
 
+## 7. Phase 6 — Release Packaging, Signing, Install, Upgrade & Uninstall
+- [ ] Download the release ZIP + `.sha256` (e.g. `StudyLock-<tag>-arm64.zip`) and confirm `shasum -a 256 -c` outputs `OK`.
+- [ ] Verify installed bundle architecture (`lipo -archs /Applications/StudyLock.app/Contents/MacOS/StudyLock` == `arm64`) and signature (`codesign --verify --deep --strict --verbose=2 /Applications/StudyLock.app`).
+- [ ] Check Gatekeeper assessment matching the release type (`spctl --assess --type execute --verbose=2 /Applications/StudyLock.app` for Notarized Developer ID builds, or Open Anyway / `xattr -cr` for Ad-hoc Testing builds).
+- [ ] Verify **Settings > Recovery, Keychain & System Boundaries > Installed Build** shows the expected release version & build number.
+- [ ] Perform an **Upgrade Install** over an existing Phase 5 data directory (keeping Study Environments, Session History, `security_audit.json`, and Keychain `com.studylock.app.security` entries), and verify post-upgrade launch preserves data cleanly (noting any one-time Keychain ACL prompt on ad-hoc CDHash change).
+- [ ] Perform an **Uninstall Dry Run** following [UNINSTALLATION.md](UNINSTALLATION.md) (verify Watchdog LaunchAgent is removed cleanly and Step 2 leaves data while Step 3 removes Application Support + Keychain entries cleanly).
+
 ---
 
 ## Verification Scope Separation
