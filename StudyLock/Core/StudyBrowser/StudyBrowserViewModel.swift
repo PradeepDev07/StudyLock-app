@@ -34,6 +34,8 @@ final class StudyBrowserViewModel {
 
     var addressBarText: String = ""
     private(set) var currentURL: URL?
+    private(set) var pendingURL: URL?
+    private(set) var lastFailedURL: URL?
     private(set) var pageTitle: String = ""
     private(set) var isLoading: Bool = false
     private(set) var estimatedProgress: Double = 0
@@ -54,6 +56,7 @@ final class StudyBrowserViewModel {
     private var webView: WKWebView?
     private var delegateBridge: WebViewDelegateBridge?
     private var kvoObservations: [NSKeyValueObservation] = []
+    private var activeMainNavigationID: ObjectIdentifier?
 
     init() {
         self.delegateBridge = WebViewDelegateBridge(owner: self)
@@ -180,6 +183,7 @@ final class StudyBrowserViewModel {
 
     func load(url: URL) {
         navigationErrorMessage = nil
+        lastFailedURL = nil
         let decision = StudyBrowserNavigationPolicy.evaluate(
             url: url,
             isForMainFrame: true,
@@ -192,11 +196,15 @@ final class StudyBrowserViewModel {
         switch decision {
         case .allow, .allowInCurrentTab:
             blockedState = nil
+            pendingURL = url
             addressBarText = url.absoluteString
             currentURL = url
-            webView?.load(URLRequest(url: url))
+            if let navigation = webView?.load(URLRequest(url: url)) {
+                activeMainNavigationID = ObjectIdentifier(navigation)
+            }
 
         case let .block(reason, blockedString, _):
+            pendingURL = nil
             Self.logger.info("Blocked browser navigation to '\(blockedString, privacy: .public)': \(reason.userMessage, privacy: .public)")
             blockedState = BlockedNavigationState(
                 blockedURLString: blockedString,
@@ -210,31 +218,59 @@ final class StudyBrowserViewModel {
     func goBack() {
         blockedState = nil
         navigationErrorMessage = nil
-        webView?.goBack()
+        lastFailedURL = nil
+        if let navigation = webView?.goBack() {
+            activeMainNavigationID = ObjectIdentifier(navigation)
+        }
     }
 
     func goForward() {
         blockedState = nil
         navigationErrorMessage = nil
-        webView?.goForward()
+        lastFailedURL = nil
+        if let navigation = webView?.goForward() {
+            activeMainNavigationID = ObjectIdentifier(navigation)
+        }
     }
 
     func reload() {
         navigationErrorMessage = nil
+        if let retryURL = lastFailedURL,
+           webView?.url == nil || webView?.url != retryURL {
+            load(url: retryURL)
+            return
+        }
         if blockedState != nil, let currentURL {
             load(url: currentURL)
             return
         }
-        webView?.reload()
+        if let webView, webView.url != nil {
+            if let navigation = webView.reload() {
+                activeMainNavigationID = ObjectIdentifier(navigation)
+            }
+            return
+        }
+        if let fallbackURL = pendingURL ?? currentURL {
+            load(url: fallbackURL)
+        }
+    }
+
+    func dismissNavigationError() {
+        navigationErrorMessage = nil
     }
 
     func stopLoading() {
         webView?.stopLoading()
+        isLoading = false
+        activeMainNavigationID = nil
     }
 
     func returnToStudy() {
         blockedState = nil
         navigationErrorMessage = nil
+        lastFailedURL = nil
+        pendingURL = nil
+        activeMainNavigationID = nil
         if let currentURL {
             let decision = StudyBrowserNavigationPolicy.evaluate(
                 url: currentURL,
@@ -271,6 +307,9 @@ final class StudyBrowserViewModel {
 
     func resetBrowserState(clearWebsiteData: Bool) {
         webView?.stopLoading()
+        activeMainNavigationID = nil
+        pendingURL = nil
+        lastFailedURL = nil
         blockedState = nil
         navigationErrorMessage = nil
         blockedSubframeCount = 0
@@ -321,7 +360,43 @@ final class StudyBrowserViewModel {
         return decision
     }
 
-    fileprivate func handleNavigationFinished(url: URL?) {
+    func handleProvisionalNavigationStarted(navigation: WKNavigation?, url: URL?) {
+        if let navigation {
+            activeMainNavigationID = ObjectIdentifier(navigation)
+        }
+        if let url {
+            pendingURL = url
+            if blockedState == nil {
+                addressBarText = url.absoluteString
+            }
+        }
+        isLoading = true
+        navigationErrorMessage = nil
+        lastFailedURL = nil
+    }
+
+    func handleNavigationCommitted(navigation: WKNavigation?, url: URL?) {
+        if let navigation, let activeMainNavigationID, ObjectIdentifier(navigation) != activeMainNavigationID {
+            self.activeMainNavigationID = ObjectIdentifier(navigation)
+        }
+        if let url {
+            currentURL = url
+            addressBarText = url.absoluteString
+        }
+        pendingURL = nil
+        lastFailedURL = nil
+        blockedState = nil
+        navigationErrorMessage = nil
+    }
+
+    func handleNavigationFinished(navigation: WKNavigation? = nil, url: URL?) {
+        if let navigation, let activeMainNavigationID, ObjectIdentifier(navigation) != activeMainNavigationID {
+            return
+        }
+        activeMainNavigationID = nil
+        pendingURL = nil
+        lastFailedURL = nil
+        isLoading = false
         if let url {
             currentURL = url
             addressBarText = url.absoluteString
@@ -329,18 +404,49 @@ final class StudyBrowserViewModel {
         navigationErrorMessage = nil
     }
 
-    fileprivate func handleNavigationError(_ error: Error) {
+    func handleNavigationError(
+        _ error: Error,
+        navigation: WKNavigation? = nil,
+        failingURL: URL? = nil,
+        isProvisional: Bool = true
+    ) {
+        if let navigation, let activeMainNavigationID, ObjectIdentifier(navigation) != activeMainNavigationID {
+            return
+        }
+
         let nsError = error as NSError
-        // WebKit fires NSURLErrorCancelled (-999) when our policy delegate cancels a blocked request.
+        // WebKit fires NSURLErrorCancelled (-999) when our policy delegate cancels a blocked request or another load supersedes.
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            if let navigation, activeMainNavigationID == ObjectIdentifier(navigation) {
+                activeMainNavigationID = nil
+                isLoading = false
+            }
             return
         }
-        // WebKitErrorFrameLoadInterruptedByPolicyChange (102) also fires on policy cancellation.
+        // WebKitErrorFrameLoadInterruptedByPolicyChange (102) also fires on policy cancellation / download / redirect.
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+            if let navigation, activeMainNavigationID == ObjectIdentifier(navigation) {
+                activeMainNavigationID = nil
+                isLoading = false
+            }
             return
         }
-        Self.logger.error("WKWebView navigation error: \(error.localizedDescription, privacy: .public)")
-        navigationErrorMessage = error.localizedDescription
+
+        activeMainNavigationID = nil
+        isLoading = false
+        let resolvedFailedURL = failingURL
+            ?? (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            ?? pendingURL
+            ?? currentURL
+        lastFailedURL = resolvedFailedURL
+        pendingURL = nil
+
+        Self.logger.error("WKWebView navigation error (\(isProvisional ? "provisional" : "committed", privacy: .public)): \(error.localizedDescription, privacy: .public)")
+        if let host = resolvedFailedURL?.host, !error.localizedDescription.localizedCaseInsensitiveContains(host) {
+            navigationErrorMessage = "Failed to load \(host): \(error.localizedDescription)"
+        } else {
+            navigationErrorMessage = error.localizedDescription
+        }
     }
 
     private func observe(webView: WKWebView) {
@@ -444,6 +550,10 @@ private final class WebViewDelegateBridge: NSObject, WKNavigationDelegate, WKUID
             decisionHandler(.cancel)
             return
         }
+        if !navigationResponse.isForMainFrame && navigationResponse.response.url == nil {
+            decisionHandler(.allow)
+            return
+        }
         let decision = owner.evaluateNavigationAction(
             url: navigationResponse.response.url,
             isForMainFrame: navigationResponse.isForMainFrame,
@@ -452,16 +562,24 @@ private final class WebViewDelegateBridge: NSObject, WKNavigationDelegate, WKUID
         decisionHandler(decision.isAllowed ? .allow : .cancel)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        owner?.handleProvisionalNavigationStarted(navigation: navigation, url: webView.url)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        owner?.handleNavigationCommitted(navigation: navigation, url: webView.url)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        owner?.handleNavigationFinished(url: webView.url)
+        owner?.handleNavigationFinished(navigation: navigation, url: webView.url)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        owner?.handleNavigationError(error)
+        owner?.handleNavigationError(error, navigation: navigation, failingURL: webView.url, isProvisional: false)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        owner?.handleNavigationError(error)
+        owner?.handleNavigationError(error, navigation: navigation, failingURL: webView.url, isProvisional: true)
     }
 
     func webView(

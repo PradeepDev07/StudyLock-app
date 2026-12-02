@@ -21,6 +21,7 @@ enum BrowserAddressInputResult: Equatable, Sendable {
 /// Pure, side-effect-free navigation policy evaluator for StudyLock's controlled browser.
 enum StudyBrowserNavigationPolicy {
     private static let allowedSchemes: Set<String> = ["http", "https"]
+    private static let internalSubframeSchemes: Set<String> = ["about", "blob"]
 
     /// Parses user input from the browser address bar without permitting unsafe schemes.
     static func parseAddressBarInput(_ rawInput: String) -> BrowserAddressInputResult {
@@ -79,6 +80,16 @@ enum StudyBrowserNavigationPolicy {
         }
 
         let scheme = url.scheme?.lowercased() ?? ""
+        if !isForMainFrame && !isNewWindowRequest && internalSubframeSchemes.contains(scheme) {
+            if scheme == "blob" {
+                return .allow
+            }
+            let lowerAbs = url.absoluteString.lowercased()
+            if lowerAbs == "about:blank" || lowerAbs == "about:srcdoc" {
+                return .allow
+            }
+        }
+
         guard allowedSchemes.contains(scheme) else {
             return .block(
                 reason: .unsupportedScheme(scheme.isEmpty ? "(missing)" : scheme),

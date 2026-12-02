@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import SwiftData
+import SwiftUI
 
 @MainActor
 struct GuardianPromptRequest: Identifiable {
@@ -284,6 +285,26 @@ final class AppCoordinator {
         if isBrowserImmersive && newState == .expanded {
             isBrowserImmersive = false
             sidebarStateBeforeImmersive = nil
+        }
+    }
+
+    static func resolvedSidebarState(
+        for visibility: NavigationSplitViewVisibility,
+        isBrowserImmersive: Bool,
+        currentState: SidebarColumnState
+    ) -> SidebarColumnState? {
+        switch visibility {
+        case .detailOnly:
+            return .collapsed
+        case .all, .doubleColumn:
+            return .expanded
+        case .automatic:
+            if isBrowserImmersive && currentState == .collapsed {
+                return nil
+            }
+            return currentState
+        default:
+            return currentState
         }
     }
 

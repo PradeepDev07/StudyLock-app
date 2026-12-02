@@ -162,7 +162,13 @@ struct RootContainerView: View {
                 coordinator.sidebarColumnState == .collapsed ? .detailOnly : .all
             },
             set: { newVisibility in
-                let mapped: SidebarColumnState = (newVisibility == .detailOnly) ? .collapsed : .expanded
+                guard let mapped = AppCoordinator.resolvedSidebarState(
+                    for: newVisibility,
+                    isBrowserImmersive: coordinator.isBrowserImmersive,
+                    currentState: coordinator.sidebarColumnState
+                ) else {
+                    return
+                }
                 if coordinator.sidebarColumnState != mapped {
                     coordinator.setSidebarColumnState(mapped)
                 }
@@ -180,31 +186,20 @@ struct RootContainerView: View {
 
                 Divider()
 
-                List(coordinator.visibleSidebarSections, selection: $coordinator.selectedSection) { section in
-                    let isSelected = coordinator.selectedSection == section
-                    HStack(spacing: StudyLockSpacing.xs + 2) {
-                        Image(systemName: section.systemImage)
-                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? StudyLockTheme.primaryAccent : StudyLockTheme.secondaryText)
-                            .frame(width: 18)
-
-                        Text(section.title)
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(isSelected ? StudyLockTheme.primaryText : StudyLockTheme.secondaryText)
-
-                        Spacer()
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(coordinator.visibleSidebarSections) { section in
+                            SidebarNavigationRow(
+                                section: section,
+                                isSelected: coordinator.selectedSection == section
+                            ) {
+                                coordinator.selectedSection = section
+                            }
+                        }
                     }
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, StudyLockSpacing.xs)
-                    .background(
-                        RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
-                            .fill(isSelected ? StudyLockTheme.accentSelection : .clear)
-                    )
-                    .listRowBackground(Color.clear)
-                    .tag(section)
+                    .padding(.horizontal, StudyLockSpacing.sm)
+                    .padding(.vertical, StudyLockSpacing.xs)
                 }
-                .listStyle(.sidebar)
-                .scrollContentBackground(.hidden)
 
                 Divider()
 
@@ -298,6 +293,57 @@ struct RootContainerView: View {
                 SettingsView(coordinator: coordinator)
             }
         }
+    }
+}
+
+private struct SidebarNavigationRow: View {
+    let section: AppNavigationSection
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: StudyLockSpacing.xs + 2) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? StudyLockTheme.primaryAccent : StudyLockTheme.secondaryText)
+                    .frame(width: 18)
+
+                Text(section.title)
+                    .font(StudyLockTypography.bodyMedium)
+                    .foregroundStyle(isSelected ? StudyLockTheme.primaryText : StudyLockTheme.secondaryText)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 7)
+            .padding(.horizontal, StudyLockSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? StudyLockTheme.accentSelection
+                            : (isHovered ? StudyLockTheme.cardSurface.opacity(0.65) : .clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                    .stroke(
+                        isSelected ? StudyLockTheme.primaryAccent.opacity(0.35) : .clear,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityLabel(section.title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 }
 

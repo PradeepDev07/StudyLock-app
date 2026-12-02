@@ -1,4 +1,5 @@
 import SwiftData
+import SwiftUI
 import WebKit
 import XCTest
 @testable import StudyLock
@@ -270,5 +271,50 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertFalse(coordinator.isBrowserImmersive)
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
         XCTAssertTrue(coordinator.browserViewModel.resolveOrCreateWebView() === webView)
+    }
+
+    @MainActor
+    func testSidebarSelectionAndAutomaticSplitViewVisibilityPreservation() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockSidebarTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let coordinator = try makeCoordinator(tempDir: tempDir)
+        coordinator.selectedSection = .environments
+        coordinator.handleSectionSelectionChanged(to: .environments)
+
+        // Collapse and re-expand sidebar keeps selectedSection intact
+        coordinator.setSidebarColumnState(.collapsed)
+        XCTAssertEqual(coordinator.selectedSection, .environments)
+        coordinator.setSidebarColumnState(.expanded)
+        XCTAssertEqual(coordinator.selectedSection, .environments)
+
+        // Immersive mode ignores SwiftUI `.automatic` split-view resize proposals while collapsed
+        coordinator.enterBrowserImmersive()
+        XCTAssertEqual(coordinator.selectedSection, .browser)
+        XCTAssertEqual(coordinator.sidebarColumnState, .collapsed)
+        XCTAssertNil(
+            AppCoordinator.resolvedSidebarState(
+                for: .automatic,
+                isBrowserImmersive: coordinator.isBrowserImmersive,
+                currentState: coordinator.sidebarColumnState
+            )
+        )
+        XCTAssertEqual(
+            AppCoordinator.resolvedSidebarState(
+                for: .all,
+                isBrowserImmersive: coordinator.isBrowserImmersive,
+                currentState: coordinator.sidebarColumnState
+            ),
+            .expanded
+        )
+        XCTAssertEqual(
+            AppCoordinator.resolvedSidebarState(
+                for: .detailOnly,
+                isBrowserImmersive: coordinator.isBrowserImmersive,
+                currentState: coordinator.sidebarColumnState
+            ),
+            .collapsed
+        )
     }
 }

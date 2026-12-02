@@ -158,4 +158,130 @@ final class StudyBrowserTests: XCTestCase {
         )
         XCTAssertNotNil(vm.blockedState)
     }
+
+    func testInternalBenignSubframesAllowedWithoutWeakeningMainFrameOrThirdPartySubframeBlocking() throws {
+        let rules = [AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains)]
+        let settings = BrowserSettings(blockDisallowedSubframes: true, openPopupsInCurrentTab: true)
+
+        XCTAssertEqual(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "about:blank"),
+                isForMainFrame: false,
+                isEnforcingAllowlist: true,
+                allowedWebsites: rules,
+                browserSettings: settings
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "about:srcdoc"),
+                isForMainFrame: false,
+                isEnforcingAllowlist: true,
+                allowedWebsites: rules,
+                browserSettings: settings
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "blob:https://github.com/resource-id"),
+                isForMainFrame: false,
+                isEnforcingAllowlist: true,
+                allowedWebsites: rules,
+                browserSettings: settings
+            ),
+            .allow
+        )
+
+        // Dangerous/blocked schemes remain blocked on subframes & main frames alike
+        XCTAssertFalse(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "javascript:alert(1)"),
+                isForMainFrame: false,
+                isEnforcingAllowlist: true,
+                allowedWebsites: rules,
+                browserSettings: settings
+            ).isAllowed
+        )
+        XCTAssertFalse(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "about:blank"),
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: rules,
+                browserSettings: settings
+            ).isAllowed
+        )
+    }
+
+    @MainActor
+    func testNavigationFailureRecordsRetryURLIgnoresCancellationAndClearsOnCommitOrFinish() throws {
+        let vm = StudyBrowserViewModel()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        vm.attach(webView: webView)
+
+        vm.updateConfiguration(
+            allowedWebsites: [AllowedWebsiteEntry(domain: "docs.github.com", subdomainPolicy: .includeSubdomains)],
+            browserSettings: BrowserSettings(),
+            isEnforcingAllowlist: true,
+            scopeName: "Docs Study",
+            isSessionSnapshotLocked: false
+        )
+
+        let targetURL = try XCTUnwrap(URL(string: "https://docs.github.com/en"))
+        vm.load(url: targetURL)
+        vm.handleProvisionalNavigationStarted(navigation: nil, url: targetURL)
+        XCTAssertTrue(vm.isLoading)
+
+        // Cancelled error (-999) and policy interruption (102) must never raise an error banner
+        vm.handleNavigationError(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+        XCTAssertNil(vm.navigationErrorMessage)
+
+        vm.handleProvisionalNavigationStarted(navigation: nil, url: targetURL)
+        vm.handleNavigationError(NSError(domain: "WebKitErrorDomain", code: 102))
+        XCTAssertNil(vm.navigationErrorMessage)
+
+        // Real network error captures lastFailedURL, stops loading, and shows message
+        vm.handleProvisionalNavigationStarted(navigation: nil, url: targetURL)
+        let networkError = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorCannotFindHost,
+            userInfo: [NSLocalizedDescriptionKey: "A server with the specified hostname could not be found."]
+        )
+        vm.handleNavigationError(networkError, failingURL: targetURL, isProvisional: true)
+
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertEqual(vm.lastFailedURL, targetURL)
+        XCTAssertNotNil(vm.navigationErrorMessage)
+        XCTAssertTrue(vm.navigationErrorMessage?.contains("docs.github.com") ?? false)
+
+        // Retry clears stale error and re-targets the failed URL
+        vm.reload()
+        XCTAssertNil(vm.navigationErrorMessage)
+        XCTAssertEqual(vm.pendingURL, targetURL)
+
+        // Superseded navigation failure must NOT emit stale error banner
+        let firstNav = webView.load(URLRequest(url: targetURL))
+        let secondURL = try XCTUnwrap(URL(string: "https://docs.github.com/get-started"))
+        let secondNav = webView.load(URLRequest(url: secondURL))
+        vm.handleProvisionalNavigationStarted(navigation: secondNav, url: secondURL)
+        vm.handleNavigationError(
+            NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut),
+            navigation: firstNav,
+            failingURL: targetURL,
+            isProvisional: true
+        )
+        XCTAssertNil(vm.navigationErrorMessage)
+        XCTAssertTrue(vm.isLoading)
+
+        // Commit/finish clears remaining error & retry state
+        vm.handleNavigationCommitted(navigation: secondNav, url: secondURL)
+        vm.handleNavigationFinished(navigation: secondNav, url: secondURL)
+        XCTAssertNil(vm.navigationErrorMessage)
+        XCTAssertNil(vm.lastFailedURL)
+        XCTAssertNil(vm.pendingURL)
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertEqual(vm.currentURL, secondURL)
+    }
 }

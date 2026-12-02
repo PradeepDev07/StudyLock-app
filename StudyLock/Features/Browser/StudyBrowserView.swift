@@ -293,8 +293,8 @@ struct StudyBrowserView: View {
                 Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
             }
             .buttonStyle(BrandIconButtonStyle())
-            .disabled(browser.currentURL == nil && !browser.isLoading)
-            .accessibilityLabel(browser.isLoading ? "Stop loading" : "Reload")
+            .disabled(browser.currentURL == nil && browser.lastFailedURL == nil && !browser.isLoading)
+            .accessibilityLabel(browser.isLoading ? "Stop loading" : (browser.lastFailedURL != nil ? "Retry" : "Reload"))
 
             TextField(
                 "Enter allowed domain or URL (Cmd+L)",
@@ -323,18 +323,29 @@ struct StudyBrowserView: View {
     @ViewBuilder
     private var navigationErrorBanner: some View {
         if let errorMessage = browser.navigationErrorMessage {
+            let actionTitle = browser.lastFailedURL != nil ? "Retry" : "Reload"
             CardContainer(padding: StudyLockSpacing.sm) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: StudyLockSpacing.sm) {
+                    HStack(alignment: .center, spacing: StudyLockSpacing.sm) {
                         Label(errorMessage, systemImage: "wifi.exclamationmark")
                             .font(StudyLockTypography.caption)
                             .foregroundStyle(StudyLockTheme.primaryText)
-                            .lineLimit(2)
-                        Spacer()
-                        Button("Reload") {
-                            browser.reload()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: StudyLockSpacing.sm)
+                        HStack(spacing: StudyLockSpacing.xs) {
+                            Button(actionTitle) {
+                                browser.reload()
+                            }
+                            .buttonStyle(SecondaryActionButtonStyle())
+
+                            Button {
+                                browser.dismissNavigationError()
+                            } label: {
+                                Image(systemName: "xmark")
+                            }
+                            .buttonStyle(BrandIconButtonStyle())
+                            .accessibilityLabel("Dismiss navigation error")
                         }
-                        .buttonStyle(SecondaryActionButtonStyle())
                     }
 
                     VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
@@ -342,10 +353,17 @@ struct StudyBrowserView: View {
                             .font(StudyLockTypography.caption)
                             .foregroundStyle(StudyLockTheme.primaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Reload") {
-                            browser.reload()
+                        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+                            Button(actionTitle) {
+                                browser.reload()
+                            }
+                            .buttonStyle(SecondaryActionButtonStyle())
+
+                            Button("Dismiss") {
+                                browser.dismissNavigationError()
+                            }
+                            .buttonStyle(SecondaryActionButtonStyle())
                         }
-                        .buttonStyle(SecondaryActionButtonStyle())
                     }
                 }
             }
