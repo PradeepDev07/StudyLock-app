@@ -262,6 +262,7 @@ struct AllowedAppsSectionEditor: View {
             ) { selected in
                 addIncoming(selected)
             }
+            .tint(StudyLockTheme.primaryAccent)
         }
     }
 
@@ -339,7 +340,7 @@ struct AllowedWebsitesSectionEditor: View {
             if case let .success(preview) = WebsiteNormalization.normalizeAllowlistInput(domainInput) {
                 Text("Normalized domain: \(preview.asciiHost)\(preview.isInternationalized ? " (\(preview.displayHost))" : "")")
                     .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                    .foregroundStyle(StudyLockTheme.accentText)
             }
 
             if let validationError {

@@ -43,6 +43,7 @@ final class StudyBrowserViewModel {
     private(set) var navigationErrorMessage: String?
     private(set) var blockedSubframeCount: Int = 0
     private(set) var lastEvaluatedDecision: BrowserNavigationDecision?
+    private(set) var isHTMLFullscreenActive: Bool = false
 
     private(set) var allowedWebsites: [AllowedWebsiteEntry] = []
     private(set) var browserSettings: BrowserSettings = BrowserSettings()
@@ -50,7 +51,7 @@ final class StudyBrowserViewModel {
     private(set) var activeScopeName: String = "Default Study Environment"
     private(set) var isSessionSnapshotLocked: Bool = false
 
-    private weak var webView: WKWebView?
+    private var webView: WKWebView?
     private var delegateBridge: WebViewDelegateBridge?
     private var kvoObservations: [NSKeyValueObservation] = []
 
@@ -58,9 +59,27 @@ final class StudyBrowserViewModel {
         self.delegateBridge = WebViewDelegateBridge(owner: self)
     }
 
+    /// Returns a persistent, safely configured `WKWebView` retained across SwiftUI layout,
+    /// sidebar, and fullscreen transitions so page content and history are preserved.
+    func resolveOrCreateWebView() -> WKWebView {
+        if let existing = webView {
+            return existing
+        }
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.preferences.isElementFullscreenEnabled = true
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let created = WKWebView(frame: .zero, configuration: configuration)
+        created.allowsBackForwardNavigationGestures = true
+        attach(webView: created)
+        return created
+    }
+
     func attach(webView: WKWebView) {
         guard self.webView !== webView else { return }
         self.webView = webView
+        webView.configuration.preferences.isElementFullscreenEnabled = true
         webView.navigationDelegate = delegateBridge
         webView.uiDelegate = delegateBridge
         observe(webView: webView)
@@ -113,6 +132,22 @@ final class StudyBrowserViewModel {
                 environmentName: activeScopeName,
                 timestamp: Date()
             )
+        }
+    }
+
+    func isActiveDomainRule(_ entry: AllowedWebsiteEntry) -> Bool {
+        guard let currentURL else { return false }
+        return WebsiteAllowlistMatcher.evaluate(url: currentURL, against: [entry]).isAllowed
+    }
+
+    func handleHTMLFullscreenStateChange(_ state: WKWebView.FullscreenState) {
+        switch state {
+        case .enteringFullscreen, .inFullscreen:
+            isHTMLFullscreenActive = true
+        case .notInFullscreen, .exitingFullscreen:
+            isHTMLFullscreenActive = false
+        @unknown default:
+            isHTMLFullscreenActive = false
         }
     }
 
@@ -350,6 +385,15 @@ final class StudyBrowserViewModel {
                         self.currentURL = value
                         self.addressBarText = value.absoluteString
                     }
+                }
+            },
+            webView.observe(\.fullscreenState, options: [.initial, .new]) { [weak self] _, change in
+                let rawState = change.newValue?.rawValue
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          let rawState,
+                          let state = WKWebView.FullscreenState(rawValue: rawState) else { return }
+                    self.handleHTMLFullscreenStateChange(state)
                 }
             }
         ]

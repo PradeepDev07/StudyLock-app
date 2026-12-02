@@ -12,6 +12,7 @@ enum RestrictionStatusTone: String, Equatable, Sendable {
     case unsupported
     case uncertain
     case recoveryRequired
+    case deactivationFailed
     case failed
 }
 
@@ -136,6 +137,8 @@ final class RestrictionEngine {
             isAppGuardActive: appRestrictionProvider?.isActive ?? false,
             isKioskActive: appRestrictionProvider?.isKioskPresentationEngaged ?? false,
             hasValidSnapshot: stateMachine.currentState != .recoveryRequired
+                && stateMachine.currentState != .deactivationFailed
+                && stateMachine.currentState != .uncertain
         )
     }
 
@@ -279,7 +282,8 @@ final class RestrictionEngine {
             throw RestrictionEngineError.concurrentOperationInProgress
         }
 
-        if stateMachine.currentState == .inactive && !hasAnyActiveProvider() {
+        let previousState = stateMachine.currentState
+        if previousState == .inactive && !hasAnyResidualEnforcementState() {
             do {
                 try recoveryStore.clear()
             } catch {
@@ -298,6 +302,8 @@ final class RestrictionEngine {
             refreshCapabilities()
         }
 
+        Self.logger.info("[UnlockTrace] op=deactivateStart prevState=\(previousState.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public)")
+
         if stateMachine.canTransition(to: .deactivating) {
             transitionSafely(to: .deactivating, reason: "Deactivating (\(reason.rawValue))")
         }
@@ -306,8 +312,13 @@ final class RestrictionEngine {
         for provider in allProviders().reversed() {
             do {
                 try provider.deactivate()
+                let residual = (provider as? MacOSAppRestrictionProvider)?.hasResidualEnforcementState ?? provider.isActive
+                Self.logger.info("[UnlockTrace] op=providerDeactivate provider=\(provider.providerID, privacy: .public) result=ok residual=\(residual, privacy: .public)")
+                if residual {
+                    failures.append("\(provider.providerID): residual enforcement remained active after deactivate.")
+                }
             } catch {
-                Self.logger.error("Provider \(provider.providerID, privacy: .public) deactivation failed: \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("[UnlockTrace] op=providerDeactivate provider=\(provider.providerID, privacy: .public) result=error detail=\(error.localizedDescription, privacy: .public)")
                 failures.append("\(provider.providerID): \(error.localizedDescription)")
             }
         }
@@ -315,15 +326,15 @@ final class RestrictionEngine {
         do {
             try recoveryStore.clear()
         } catch {
-            Self.logger.error("Failed clearing restriction recovery store: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("[UnlockTrace] op=recoveryStoreClear result=error detail=\(error.localizedDescription, privacy: .public)")
             failures.append("Recovery store cleanup: \(error.localizedDescription)")
         }
 
-        activeSnapshot = nil
-
-        if failures.isEmpty {
+        if failures.isEmpty && !hasAnyResidualEnforcementState() {
+            activeSnapshot = nil
             transitionSafely(to: .inactive, reason: "Restrictions restored (\(reason.rawValue))")
             lastError = nil
+            Self.logger.info("[UnlockTrace] op=deactivateComplete prevState=\(previousState.rawValue, privacy: .public) newState=\(self.stateMachine.currentState.rawValue, privacy: .public) result=deactivated")
             auditLog?.record(
                 eventType: .restrictionDeactivated,
                 outcome: .success,
@@ -332,10 +343,13 @@ final class RestrictionEngine {
             return
         }
 
-        let detail = failures.joined(separator: "; ")
-        transitionSafely(to: .recoveryRequired, reason: detail)
+        let detail = failures.isEmpty
+            ? "Residual restriction enforcement remained active after deactivation attempt."
+            : failures.joined(separator: "; ")
+        transitionSafely(to: .deactivationFailed, reason: detail)
         let mapped = RestrictionEngineError.deactivationFailed(detail)
         lastError = mapped
+        Self.logger.error("[UnlockTrace] op=deactivateComplete prevState=\(previousState.rawValue, privacy: .public) newState=\(self.stateMachine.currentState.rawValue, privacy: .public) result=failed error=\(detail, privacy: .public)")
         auditLog?.record(
             eventType: .restrictionDeactivated,
             outcome: .failure,
@@ -532,6 +546,10 @@ final class RestrictionEngine {
         allProviders().contains(where: \.isActive)
     }
 
+    private func hasAnyResidualEnforcementState() -> Bool {
+        hasAnyActiveProvider() || (appRestrictionProvider?.hasResidualEnforcementState ?? false)
+    }
+
     private func persistState(sessionID: UUID, snapshot: EnvironmentSnapshot, activeProviderIDs: [String]) throws {
         let record = PersistedRestrictionState(
             sessionID: sessionID,
@@ -562,6 +580,16 @@ final class RestrictionEngine {
                 tone: .uncertain,
                 headline: "Restriction Status Uncertain",
                 detail: lastError?.localizedDescription ?? "StudyLock cannot verify that all expected restrictions are active. Re-engage restrictions or reset safely.",
+                activeMechanisms: [],
+                unavailableMechanisms: unavailable
+            )
+        }
+
+        if stateMachine.currentState == .deactivationFailed {
+            return RestrictionStatusSummary(
+                tone: .deactivationFailed,
+                headline: "Restriction Deactivation Failed",
+                detail: lastError?.localizedDescription ?? "StudyLock could not confirm all restrictions deactivated. Retry cleanup before launching restricted apps.",
                 activeMechanisms: [],
                 unavailableMechanisms: unavailable
             )

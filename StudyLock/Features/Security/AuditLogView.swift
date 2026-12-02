@@ -83,6 +83,7 @@ struct AuditLogView: View {
         }
         .padding(StudyLockSpacing.xl)
         .frame(width: 720, height: 520)
+        .background(StudyLockTheme.canvasBackground)
     }
 
     private func icon(for outcome: SecurityAuditOutcome) -> String {

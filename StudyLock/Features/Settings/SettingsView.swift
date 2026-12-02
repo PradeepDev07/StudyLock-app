@@ -95,12 +95,16 @@ struct SettingsView: View {
                     : "Guardian authorization configured and verified."
                 settingsErrorMessage = nil
             }
+            .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+            .tint(StudyLockTheme.primaryAccent)
         }
         .sheet(isPresented: $showingChangePassword) {
             ChangeGuardianPasswordSheet(guardianService: guardian) {
                 settingsSuccessMessage = "Guardian password updated."
                 settingsErrorMessage = nil
             }
+            .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+            .tint(StudyLockTheme.primaryAccent)
         }
         .sheet(isPresented: $showingRemoveGuardian) {
             RemoveGuardianSheet(
@@ -110,9 +114,13 @@ struct SettingsView: View {
                 settingsSuccessMessage = "Guardian credentials removed from Keychain."
                 settingsErrorMessage = nil
             }
+            .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+            .tint(StudyLockTheme.primaryAccent)
         }
         .sheet(isPresented: $showingAuditLog) {
             AuditLogView(auditLog: coordinator.auditLog)
+                .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+                .tint(StudyLockTheme.primaryAccent)
         }
     }
 
@@ -124,13 +132,19 @@ struct SettingsView: View {
                     .foregroundStyle(StudyLockTheme.primaryText)
 
                 HStack {
-                    Text("Appearance")
-                        .font(StudyLockTypography.bodyMedium)
-                        .foregroundStyle(StudyLockTheme.primaryText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Appearance")
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(StudyLockTheme.primaryText)
+                        Text("Choose System macOS appearance, Light (Warm Ivory), or Dark (Charcoal).")
+                            .font(StudyLockTypography.caption)
+                            .foregroundStyle(StudyLockTheme.secondaryText)
+                    }
                     Spacer()
                     Picker("Appearance", selection: Binding(
-                        get: { preferences.preferredAppearance },
+                        get: { coordinator.themeManager.preference },
                         set: { newValue in
+                            coordinator.themeManager.apply(newValue)
                             preferences.preferredAppearance = newValue
                             preferences.updatedAt = Date()
                             coordinator.saveContext(modelContext)
@@ -140,8 +154,9 @@ struct SettingsView: View {
                             Text(option.title).tag(option)
                         }
                     }
+                    .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 190)
+                    .frame(width: 220)
                 }
 
                 Divider()
@@ -443,6 +458,11 @@ struct SettingsView: View {
     private var recoveryAndPrivacyCard: some View {
         CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                StudyLockBrandMark(style: .wordmark)
+                    .padding(.bottom, StudyLockSpacing.xxs)
+
+                Divider()
+
                 HStack {
                     Text("Recovery, Keychain & System Boundaries")
                         .font(StudyLockTypography.sectionTitle)
@@ -561,6 +581,7 @@ private struct ChangeGuardianPasswordSheet: View {
         }
         .padding(StudyLockSpacing.xl)
         .frame(width: 440)
+        .background(StudyLockTheme.canvasBackground)
     }
 }
 
@@ -611,5 +632,6 @@ private struct RemoveGuardianSheet: View {
         }
         .padding(StudyLockSpacing.xl)
         .frame(width: 440)
+        .background(StudyLockTheme.canvasBackground)
     }
 }

@@ -127,6 +127,7 @@ final class SessionEngine {
     private var activeStartContinuousSeconds: TimeInterval?
     private var activeBootSessionID: String?
     private var hasHandledTermination = false
+    private var pendingUnlockReason: SessionEndReason?
 
     var hasActiveSession: Bool {
         activeSession != nil && stateMachine.currentState.isLocked
@@ -423,6 +424,7 @@ final class SessionEngine {
         recoveryNotice = nil
         nextAutoCompletionRetryAt = nil
         hasHandledTermination = false
+        pendingUnlockReason = nil
 
         watchdogService?.armForActiveSession()
         auditLog?.record(
@@ -548,11 +550,15 @@ final class SessionEngine {
 
     func retryPendingRestrictionCleanup() throws {
         guard let restrictionEngine else { return }
+        Self.logger.info("[UnlockTrace] op=retryPendingRestrictionCleanup activeSession=\(self.activeSession?.sessionID.uuidString ?? "none", privacy: .public)")
         try restrictionEngine.deactivateRestrictions(reason: .recoveryCleanup)
         if case .restrictionDeactivationFailed = lastError {
             lastError = nil
         }
         recoveryNotice = nil
+        if activeSession != nil, let pendingReason = pendingUnlockReason {
+            _ = try completeActiveSession(reason: pendingReason)
+        }
     }
 
     @discardableResult
@@ -561,8 +567,11 @@ final class SessionEngine {
             return nil
         }
 
+        Self.logger.info("[UnlockTrace] sessionID=\(session.sessionID.uuidString, privacy: .public) op=completeActiveSessionStart reason=\(reason.rawValue, privacy: .public) sessionState=\(self.stateMachine.currentState.rawValue, privacy: .public) restrictionState=\(self.restrictionEngine?.currentState.rawValue ?? "none", privacy: .public)")
+
         if session.endedAt != nil && session.state == .unlocked {
             clockMonitor.stop()
+            watchdogService?.disarm(reason: "Idempotent session completion (\(reason.rawValue))")
             var cleanupWarnings: [String] = []
             do {
                 try snapshotStore.clear()
@@ -582,11 +591,12 @@ final class SessionEngine {
             }
             activeSession = nil
             activeEnvironmentSnapshot = nil
+            pendingUnlockReason = nil
             nextAutoCompletionRetryAt = nil
             return session
         }
 
-        guard stateMachine.currentState == .activeLocked || stateMachine.currentState == .expired else {
+        guard stateMachine.currentState == .activeLocked || stateMachine.currentState == .expired || stateMachine.currentState == .guardianAuth else {
             let error = SessionEngineError.invalidStateTransition(
                 "Cannot complete session from state \(stateMachine.currentState.rawValue)."
             )
@@ -595,6 +605,30 @@ final class SessionEngine {
         }
 
         clockMonitor.stop()
+        pendingUnlockReason = reason
+
+        // Disarm Watchdog before deactivating so an app termination/crash mid-teardown never re-arms restrictions.
+        watchdogService?.disarm(reason: "Session ending (\(reason.rawValue))")
+
+        // Deactivate all restriction providers BEFORE marking the session unlocked in persistence, state machine, or UI.
+        if let restrictionEngine {
+            do {
+                try restrictionEngine.deactivateRestrictions(reason: deactivationReason(for: reason))
+                Self.logger.info("[UnlockTrace] sessionID=\(session.sessionID.uuidString, privacy: .public) op=restrictionDeactivation result=deactivated state=\(restrictionEngine.currentState.rawValue, privacy: .public)")
+            } catch {
+                let mapped = SessionEngineError.restrictionDeactivationFailed(error.localizedDescription)
+                lastError = mapped
+                recoveryNotice = "Restrictions did not deactivate cleanly (\(error.localizedDescription)). Session remains locked—use Retry Cleanup before launching restricted apps."
+                Self.logger.error("[UnlockTrace] sessionID=\(session.sessionID.uuidString, privacy: .public) op=restrictionDeactivation result=failed error=\(error.localizedDescription, privacy: .public)")
+                auditLog?.record(
+                    eventType: .sessionInterrupted,
+                    outcome: .failure,
+                    sessionID: session.sessionID,
+                    safeContext: "Unlock blocked because restriction deactivation failed: \(error.localizedDescription)"
+                )
+                throw mapped
+            }
+        }
 
         let startedAt = session.startedAt ?? clock.now
         let plannedEndAt = session.scheduledEndAt ?? startedAt.addingTimeInterval(session.durationSeconds)
@@ -627,10 +661,13 @@ final class SessionEngine {
 
         do {
             try persistenceService.save()
+            let strayActive = try persistenceService.fetchActiveSessions()
+            try reconcileDuplicateActiveRecords(keeping: session.sessionID, among: strayActive)
         } catch {
             session.endedAt = previousEndedAt
             session.state = previousState
             session.endReason = previousEndReason
+            watchdogService?.armForActiveSession()
             nextAutoCompletionRetryAt = clock.now.addingTimeInterval(completionRetryCooldownSeconds)
             if previousState == .activeLocked {
                 startClock()
@@ -641,28 +678,19 @@ final class SessionEngine {
             throw mapped
         }
 
-        var postCompletionErrors: [String] = []
+        var postCompletionWarnings: [String] = []
         do {
             try snapshotStore.clear()
         } catch {
             Self.logger.error("Snapshot cleanup failed after completion: \(error.localizedDescription, privacy: .public)")
-            postCompletionErrors.append("Snapshot cleanup failed: \(error.localizedDescription)")
-        }
-
-        var restrictionDeactivationError: SessionEngineError?
-        if let restrictionEngine {
-            do {
-                try restrictionEngine.deactivateRestrictions(reason: deactivationReason(for: reason))
-            } catch {
-                Self.logger.error("Restriction deactivation failed after completion: \(error.localizedDescription, privacy: .public)")
-                postCompletionErrors.append("Restriction cleanup failed: \(error.localizedDescription)")
-                restrictionDeactivationError = .restrictionDeactivationFailed(error.localizedDescription)
-            }
+            postCompletionWarnings.append("Snapshot cleanup failed: \(error.localizedDescription)")
         }
 
         do {
             if reason == .endedEarlyInDevelopment || reason == .guardianUnlocked || reason == .cancelledByUser {
-                _ = try stateMachine.transition(to: .guardianAuth, reason: reason.displayTitle, at: clock.now)
+                if stateMachine.currentState != .guardianAuth {
+                    _ = try stateMachine.transition(to: .guardianAuth, reason: reason.displayTitle, at: clock.now)
+                }
                 _ = try stateMachine.transition(
                     to: .unlocked,
                     reason: reason.displayTitle,
@@ -680,12 +708,12 @@ final class SessionEngine {
             stateMachine = SessionStateMachine(initialState: .unlocked)
         }
 
-        watchdogService?.disarm(reason: "Session ended (\(reason.rawValue))")
-        lastError = restrictionDeactivationError
-        if !postCompletionErrors.isEmpty {
-            recoveryNotice = "Session completed, but \(postCompletionErrors.joined(separator: " "))"
+        lastError = nil
+        if !postCompletionWarnings.isEmpty {
+            recoveryNotice = "Session unlocked, but \(postCompletionWarnings.joined(separator: " "))"
         }
         nextAutoCompletionRetryAt = nil
+        pendingUnlockReason = nil
         lastCompletedSession = session
         activeSession = nil
         activeEnvironmentSnapshot = nil
@@ -694,11 +722,12 @@ final class SessionEngine {
         activeBootSessionID = nil
         remainingSeconds = 0
         progress = reason == .completedNormally || reason == .recoveredExpired ? 1.0 : session.actualFocusedSeconds(asOf: completionTime) / max(1, session.durationSeconds)
+        Self.logger.info("[UnlockTrace] sessionID=\(session.sessionID.uuidString, privacy: .public) op=sessionUnlocked newState=\(self.stateMachine.currentState.rawValue, privacy: .public) watchdogArmed=\(self.watchdogService?.status.isArmed ?? false, privacy: .public)")
         auditLog?.record(
             eventType: (reason == .completedNormally || reason == .recoveredExpired) ? .sessionCompleted : .sessionInterrupted,
             outcome: .success,
             sessionID: session.sessionID,
-            safeContext: "Session ended with reason: \(reason.rawValue)."
+            safeContext: "Session ended cleanly with reason: \(reason.rawValue)."
         )
         onSessionCompleted?(session)
         return session
@@ -902,6 +931,7 @@ final class SessionEngine {
                         clearFailureMessage = "Completed session had a stale snapshot file that could not be removed: \(error.localizedDescription)"
                     }
                     try reconcileDuplicateActiveRecords(keeping: existing.sessionID, among: persistedActive)
+                    watchdogService?.disarm(reason: "Cleared stale snapshot for already-unlocked session")
                     activeSession = nil
                     activeEnvironmentSnapshot = nil
                     stateMachine = SessionStateMachine(initialState: .idle)

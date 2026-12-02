@@ -16,27 +16,17 @@ struct StudyEnvironmentsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                    Text("Study Environments")
-                        .font(StudyLockTypography.pageTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Text("Configure reusable environments with allowed apps, websites, browser rules, and restriction policies.")
-                        .font(StudyLockTypography.body)
-                        .foregroundStyle(StudyLockTheme.secondaryText)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                    envHeaderTitle
+                    Spacer()
+                    newEnvButton
                 }
-                Spacer()
-                Button {
-                    isCreatingNew = true
-                    editingEnvironment = StudyEnvironmentConfiguration(
-                        name: "New Study Environment",
-                        restrictionPolicy: .balancedStudy
-                    )
-                } label: {
-                    Label("New Environment", systemImage: "plus")
+
+                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                    envHeaderTitle
+                    newEnvButton
                 }
-                .buttonStyle(PrimaryActionButtonStyle())
-                .disabled(!isEditable)
             }
 
             if !isEditable {
@@ -90,6 +80,8 @@ struct StudyEnvironmentsView: View {
             ) { saved in
                 saveEnvironment(saved, isNew: isCreatingNew)
             }
+            .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+            .tint(StudyLockTheme.primaryAccent)
         }
         .alert("Rename Study Environment", isPresented: Binding(
             get: { renamingEnvironment != nil },
@@ -130,59 +122,55 @@ struct StudyEnvironmentsView: View {
         }
     }
 
+    private var envHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            Text("Study Environments")
+                .font(StudyLockTypography.pageTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+            Text("Configure reusable environments with allowed apps, websites, browser rules, and restriction policies.")
+                .font(StudyLockTypography.body)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var newEnvButton: some View {
+        Button {
+            isCreatingNew = true
+            editingEnvironment = StudyEnvironmentConfiguration(
+                name: "New Study Environment",
+                restrictionPolicy: .balancedStudy
+            )
+        } label: {
+            Label("New Environment", systemImage: "plus")
+        }
+        .buttonStyle(PrimaryActionButtonStyle())
+        .disabled(!isEditable)
+    }
+
     private func environmentCard(_ env: StudyEnvironmentConfiguration) -> some View {
         let validationIssues = env.validationErrors()
         let policySummary = coordinator.restrictionEngine.statusSummary(for: env.restrictionPolicy)
 
-        return CardContainer(padding: StudyLockSpacing.md) {
+        return CardContainer(
+            padding: StudyLockSpacing.md,
+            isHighlighted: coordinator.selectedEnvironmentID == env.id
+        ) {
             VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                        HStack(spacing: StudyLockSpacing.xs) {
-                            Text(env.name)
-                                .font(StudyLockTypography.sectionTitle)
-                                .foregroundStyle(StudyLockTheme.primaryText)
-                            if env.isDefault {
-                                StatusBadge(title: "Default", systemImage: "star.fill", tone: .accent)
-                            }
-                            if coordinator.selectedEnvironmentID == env.id {
-                                StatusBadge(title: "Selected", systemImage: "checkmark.circle", tone: .success)
-                            }
-                        }
-                        if !env.summary.isEmpty {
-                            Text(env.summary)
-                                .font(StudyLockTypography.caption)
-                                .foregroundStyle(StudyLockTheme.secondaryText)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudyLockSpacing.md) {
+                        environmentCardHeader(env)
+                        Spacer(minLength: StudyLockSpacing.md)
+                        environmentCardPrimaryActions(env)
                     }
 
-                    Spacer()
-
-                    HStack(spacing: StudyLockSpacing.xs) {
-                        if !env.isDefault {
-                            Button("Set Default") {
-                                performSetDefault(id: env.id)
-                            }
-                            .buttonStyle(SecondaryActionButtonStyle())
-                            .disabled(!isEditable)
-                        }
-
-                        Button("Edit") {
-                            isCreatingNew = false
-                            editingEnvironment = env
-                        }
-                        .buttonStyle(SecondaryActionButtonStyle())
-                        .disabled(!isEditable)
-
-                        Button("Use for Session") {
-                            coordinator.openNewSession(from: env)
-                        }
-                        .buttonStyle(PrimaryActionButtonStyle())
-                        .disabled(!isEditable)
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                        environmentCardHeader(env)
+                        environmentCardPrimaryActions(env)
                     }
                 }
 
-                HStack(spacing: StudyLockSpacing.xs) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
                     StatusBadge(
                         title: env.restrictionPolicy.preset.title,
                         systemImage: env.restrictionPolicy.preset.systemImage,
@@ -201,7 +189,7 @@ struct StudyEnvironmentsView: View {
                     StatusBadge(
                         title: policySummary.headline,
                         systemImage: "shield",
-                        tone: policySummary.tone == .authorizationRequired ? .warning : .accent
+                        tone: policySummary.tone == .authorizationRequired ? .warning : .brand
                     )
                 }
 
@@ -218,7 +206,7 @@ struct StudyEnvironmentsView: View {
                     }
                     .buttonStyle(.plain)
                     .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                    .foregroundStyle(StudyLockTheme.accentText)
                     .disabled(!isEditable)
 
                     Button("Duplicate") {
@@ -226,7 +214,7 @@ struct StudyEnvironmentsView: View {
                     }
                     .buttonStyle(.plain)
                     .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                    .foregroundStyle(StudyLockTheme.accentText)
                     .disabled(!isEditable)
 
                     Button("Preview in Browser") {
@@ -235,7 +223,7 @@ struct StudyEnvironmentsView: View {
                     }
                     .buttonStyle(.plain)
                     .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                    .foregroundStyle(StudyLockTheme.accentText)
 
                     Spacer()
 
@@ -250,6 +238,53 @@ struct StudyEnvironmentsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func environmentCardHeader(_ env: StudyEnvironmentConfiguration) -> some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
+                Text(env.name)
+                    .font(StudyLockTypography.sectionTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+                if env.isDefault {
+                    StatusBadge(title: "Default", systemImage: "star.fill", tone: .brand)
+                }
+                if coordinator.selectedEnvironmentID == env.id {
+                    StatusBadge(title: "Selected", systemImage: "checkmark.circle", tone: .success)
+                }
+            }
+            if !env.summary.isEmpty {
+                Text(env.summary)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func environmentCardPrimaryActions(_ env: StudyEnvironmentConfiguration) -> some View {
+        HStack(spacing: StudyLockSpacing.xs) {
+            if !env.isDefault {
+                Button("Set Default") {
+                    performSetDefault(id: env.id)
+                }
+                .buttonStyle(SecondaryActionButtonStyle())
+                .disabled(!isEditable)
+            }
+
+            Button("Edit") {
+                isCreatingNew = false
+                editingEnvironment = env
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable)
+
+            Button("Use for Session") {
+                coordinator.openNewSession(from: env)
+            }
+            .buttonStyle(PrimaryActionButtonStyle())
+            .disabled(!isEditable)
         }
     }
 
@@ -467,6 +502,7 @@ private struct EnvironmentEditorSheet: View {
             }
         }
         .frame(width: 720, height: 680)
+        .background(StudyLockTheme.canvasBackground)
         .alert("Discard Unsaved Changes?", isPresented: $showingDiscardAlert) {
             Button("Discard Changes", role: .destructive) { dismiss() }
             Button("Keep Editing", role: .cancel) {}

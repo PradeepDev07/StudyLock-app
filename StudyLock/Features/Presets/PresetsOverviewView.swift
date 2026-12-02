@@ -12,23 +12,17 @@ struct PresetsOverviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-            HStack {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                    Text("Session Presets")
-                        .font(StudyLockTypography.pageTitle)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                    Text("Start from reusable profiles or duplicate presets for custom study routines.")
-                        .font(StudyLockTypography.body)
-                        .foregroundStyle(StudyLockTheme.secondaryText)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                    presetsHeaderTitle
+                    Spacer()
+                    newCustomSessionButton
                 }
-                Spacer()
-                Button {
-                    coordinator.openNewSession()
-                } label: {
-                    Label("New Custom Session", systemImage: "plus")
+
+                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                    presetsHeaderTitle
+                    newCustomSessionButton
                 }
-                .buttonStyle(PrimaryActionButtonStyle())
-                .disabled(!isEditable)
             }
 
             if presets.isEmpty {
@@ -42,60 +36,96 @@ struct PresetsOverviewView: View {
             } else {
                 ForEach(presets) { preset in
                     CardContainer(padding: StudyLockSpacing.md) {
-                        HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                            VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                                HStack(spacing: StudyLockSpacing.xs) {
-                                    Text(preset.name)
-                                        .font(StudyLockTypography.cardTitle)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
-
-                                    if preset.isBuiltIn {
-                                        StatusBadge(title: "Default", systemImage: "sparkles", tone: .accent)
-                                    }
-                                }
-
-                                Text(preset.summary)
-                                    .font(StudyLockTypography.caption)
-                                    .foregroundStyle(StudyLockTheme.secondaryText)
-
-                                HStack(spacing: StudyLockSpacing.xs) {
-                                    StatusBadge(title: "\(preset.durationMinutes) min", systemImage: "timer", tone: .neutral)
-                                    StatusBadge(title: preset.strictness.shortLabel, systemImage: preset.strictness.systemImage, tone: .neutral)
-                                    StatusBadge(title: "\(preset.allowedApplications.count) apps", systemImage: "app.badge.checkmark", tone: .neutral)
-                                    StatusBadge(title: "\(preset.allowedWebsites.count) sites", systemImage: "globe", tone: .neutral)
-                                }
-                                .padding(.top, StudyLockSpacing.xxs)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                                presetInfo(preset)
+                                Spacer(minLength: StudyLockSpacing.md)
+                                presetActions(preset)
                             }
 
-                            Spacer()
-
-                            HStack(spacing: StudyLockSpacing.xs) {
-                                Button("Duplicate") {
-                                    duplicatePreset(preset)
-                                }
-                                .buttonStyle(SecondaryActionButtonStyle())
-                                .disabled(!isEditable)
-
-                                Button("Load") {
-                                    coordinator.openNewSession(from: preset)
-                                }
-                                .buttonStyle(PrimaryActionButtonStyle())
-                                .disabled(!isEditable)
-
-                                if !preset.isBuiltIn {
-                                    Button(role: .destructive) {
-                                        modelContext.delete(preset)
-                                        coordinator.saveContext(modelContext)
-                                    } label: {
-                                        Image(systemName: "trash")
-                                    }
-                                    .buttonStyle(DestructiveActionButtonStyle())
-                                    .disabled(!isEditable)
-                                }
+                            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                                presetInfo(preset)
+                                presetActions(preset)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private var presetsHeaderTitle: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            Text("Session Presets")
+                .font(StudyLockTypography.pageTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+            Text("Start from reusable profiles or duplicate presets for custom study routines.")
+                .font(StudyLockTypography.body)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var newCustomSessionButton: some View {
+        Button {
+            coordinator.openNewSession()
+        } label: {
+            Label("New Custom Session", systemImage: "plus")
+        }
+        .buttonStyle(PrimaryActionButtonStyle())
+        .disabled(!isEditable)
+    }
+
+    private func presetInfo(_ preset: SessionPreset) -> some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
+                Text(preset.name)
+                    .font(StudyLockTypography.cardTitle)
+                    .foregroundStyle(StudyLockTheme.primaryText)
+
+                if preset.isBuiltIn {
+                    StatusBadge(title: "Default", systemImage: "sparkles", tone: .brand)
+                }
+            }
+
+            Text(preset.summary)
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
+                StatusBadge(title: "\(preset.durationMinutes) min", systemImage: "timer", tone: .brand)
+                StatusBadge(title: preset.strictness.shortLabel, systemImage: preset.strictness.systemImage, tone: .neutral)
+                StatusBadge(title: "\(preset.allowedApplications.count) apps", systemImage: "app.badge.checkmark", tone: .neutral)
+                StatusBadge(title: "\(preset.allowedWebsites.count) sites", systemImage: "globe", tone: .neutral)
+            }
+            .padding(.top, StudyLockSpacing.xxs)
+        }
+    }
+
+    private func presetActions(_ preset: SessionPreset) -> some View {
+        HStack(spacing: StudyLockSpacing.xs) {
+            Button("Duplicate") {
+                duplicatePreset(preset)
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+            .disabled(!isEditable)
+
+            Button("Load") {
+                coordinator.openNewSession(from: preset)
+            }
+            .buttonStyle(PrimaryActionButtonStyle())
+            .disabled(!isEditable)
+
+            if !preset.isBuiltIn {
+                Button(role: .destructive) {
+                    modelContext.delete(preset)
+                    coordinator.saveContext(modelContext)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(DestructiveActionButtonStyle())
+                .disabled(!isEditable)
             }
         }
     }

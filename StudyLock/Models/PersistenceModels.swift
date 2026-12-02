@@ -315,7 +315,7 @@ final class AppPreferences {
         defaultStrictness: StrictnessLevel = .standardMultiApp,
         blockExternalBrowsersByDefault: Bool = true,
         watchdogEnabled: Bool = false,
-        preferredAppearance: AppearancePreference = .light,
+        preferredAppearance: AppearancePreference = .system,
         updatedAt: Date = Date()
     ) {
         self.preferenceID = preferenceID
@@ -334,7 +334,7 @@ final class AppPreferences {
     }
 
     var preferredAppearance: AppearancePreference {
-        get { AppearancePreference(rawValue: preferredAppearanceRaw) ?? .light }
+        get { AppearancePreference(rawValue: preferredAppearanceRaw) ?? .system }
         set { preferredAppearanceRaw = newValue.rawValue }
     }
 }

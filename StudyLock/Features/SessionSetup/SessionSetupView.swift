@@ -136,7 +136,7 @@ struct SessionSetupView: View {
                 if let presetName = coordinator.sessionDraft.sourcePresetName {
                     Text("Loaded from: \(presetName)")
                         .font(StudyLockTypography.caption)
-                        .foregroundStyle(StudyLockTheme.primaryAccent)
+                        .foregroundStyle(StudyLockTheme.accentText)
                 } else {
                     Text("Choose a study environment, duration, and restriction policy.")
                         .font(StudyLockTypography.body)
@@ -233,15 +233,7 @@ struct SessionSetupView: View {
                                 coordinator.sessionDraft.durationMinutes = minutes
                                 customDurationText = "\(minutes)"
                             }
-                            .buttonStyle(.plain)
-                            .font(StudyLockTypography.bodyMedium)
-                            .foregroundStyle(selected ? .white : StudyLockTheme.primaryText)
-                            .padding(.horizontal, StudyLockSpacing.sm)
-                            .padding(.vertical, StudyLockSpacing.xs)
-                            .background(
-                                RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
-                                    .fill(selected ? StudyLockTheme.primaryAccent : StudyLockTheme.subtleSurface)
-                            )
+                            .buttonStyle(SecondaryActionButtonStyle(isSelected: selected))
                             .disabled(!isEditable)
                         }
 
@@ -308,7 +300,7 @@ struct SessionSetupView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
-                                    .fill(isSelected ? StudyLockTheme.primaryAccent.opacity(0.08) : StudyLockTheme.subtleSurface)
+                                    .fill(isSelected ? StudyLockTheme.accentSelection : StudyLockTheme.subtleSurface)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)

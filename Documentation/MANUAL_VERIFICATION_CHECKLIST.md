@@ -73,6 +73,42 @@
 - [ ] Perform an **Upgrade Install** over an existing Phase 5 data directory (keeping Study Environments, Session History, `security_audit.json`, and Keychain `com.studylock.app.security` entries), and verify post-upgrade launch preserves data cleanly (noting any one-time Keychain ACL prompt on ad-hoc CDHash change).
 - [ ] Perform an **Uninstall Dry Run** following [UNINSTALLATION.md](UNINSTALLATION.md) (verify Watchdog LaunchAgent is removed cleanly and Step 2 leaves data while Step 3 removes Application Support + Keychain entries cleanly).
 
+## 8. UI Refinement — Responsive Layout & Immersive Browser
+- [ ] Resize the StudyLock window repeatedly between minimum (`760×540`), medium, large, and native macOS fullscreen sizes.
+- [ ] Visit every sidebar navigation destination (`Dashboard`, `New Session`, `Environments`, `Presets`, `Study Browser`, `History`, `Settings`, `Active Session`) and confirm consistent leading title alignment and uninterrupted sidebar presence.
+- [ ] Toggle sidebar collapse and expansion manually (`Ctrl+Cmd+S` / sidebar button) and verify detail content smoothly reclaims space.
+- [ ] Inspect Dashboard Statistics cards, Restriction Status card, Study Environment cards, and Saved Presets cards at narrow and wide widths for equal row heights, clean badge wrapping, zero horizontal overflow, and reachable action buttons.
+- [ ] Open **Study Browser** and resize the window; confirm `WKWebView` fills available width and height without dead margin space.
+- [ ] Click **Immersive Fullscreen** in Study Browser; confirm sidebar hides, toolbar remains accessible, `WKWebView` expands across the full window, and current page + navigation history + allowlist stay intact without reloading.
+- [ ] Navigate between permitted sites inside immersive mode and attempt a blocked site (e.g. `https://youtube.com`); confirm blocked overlay remains enforced.
+- [ ] Test `Cmd+L` focuses the address bar, `Escape` exits immersive mode restoring the prior sidebar state, and `Cmd+Ctrl+F` toggles native macOS window fullscreen cleanly without conflict.
+- [ ] Play HTML5 `<video>` media and trigger HTML fullscreen; verify entering/exiting HTML fullscreen preserves navigation state and allowlist enforcement (`Escape` exits video fullscreen before exiting StudyLock immersive mode).
+
+## 9. Guardian Unlock & Post-Session App Recovery (Brave & Restricted Apps)
+- [ ] Start a `Balanced Study` or `Strict Study` session with Brave Browser and another app (e.g., Slack or Discord) excluded from Allowed Applications and Guardian Protection configured.
+- [ ] Confirm launching Brave Browser during the active session is blocked/terminated and logged under **Recent App Guard Actions**.
+- [ ] Confirm launching the second excluded application is also blocked while the session is active.
+- [ ] Click **Cancel Session**, enter the valid Guardian password, and wait until StudyLock confirms deactivation/unlock (Session Completion view / status shows Unlocked & Restrictions Inactive).
+- [ ] Immediately launch **Brave Browser** from Dock, Spotlight, or `/Applications/Brave Browser.app`.
+- [ ] Immediately launch the second previously blocked application.
+- [ ] Confirm neither Brave Browser nor the second application is terminated or hidden after unlocking.
+- [ ] Inspect Unified Logs (`log show --predicate 'subsystem == "com.studylock.app" && category != ""' --last 5m | grep UnlockTrace`) to verify `op=appGuardDeactivate result=deactivated` precedes `op=sessionUnlocked` (and zero plaintext passwords appear).
+- [ ] Repeat the unlock -> Brave launch sequence across multiple consecutive sessions (`Session 1 -> Guardian Unlock -> Brave Launch -> Session 2 -> Guardian Unlock -> Brave Launch`).
+- [ ] Enable **Optional Relaunch Watchdog**, run a session, unlock with Guardian password, confirm Watchdog disarms (`watchdog_armed.flag` removed) and launching Brave does not relaunch restrictions.
+- [ ] Quit and relaunch StudyLock after unlocking and confirm restrictions do not re-engage on startup.
+- [ ] Start a brand-new active session afterward and confirm Brave Browser blocking works strictly again while active.
+
+## 10. Brand Identity, Logo & Adaptive Light/Dark Theme
+- [ ] Inspect the StudyLock macOS Dock icon, Finder icon, and About dialog icon for the crisp charcoal-and-ivory book with warm orange `#FF7900` lock and bookmark.
+- [ ] Switch **Settings -> Appearance** between **System**, **Light**, and **Dark** and confirm every open view transitions immediately without restarting the app.
+- [ ] Toggle **macOS System Settings -> Appearance** between Light and Dark while StudyLock is set to **System** and confirm live adaptation.
+- [ ] Relaunch StudyLock after selecting **Light** and after selecting **Dark** to confirm the saved theme restores immediately on startup.
+- [ ] Verify Light Mode surfaces (`#F5F3EE` ivory canvas, `#FFFFFF` primary cards, `#252832` charcoal text) and Dark Mode surfaces (`#191B20` dark charcoal canvas, `#252832` primary cards, `#F5F3EE` ivory text) across Dashboard, Environments, Presets, Session Setup, Active Session, Study Browser, History (including Recent Session Focus chart), Onboarding, and Settings.
+- [ ] Open sheets/dialogs (`Edit Environment`, `Set Up Guardian`, `Change Password`, `Remove Guardian`, `Security Audit Events`, `Guardian Auth Prompt`) in both Light Mode and Dark Mode and verify cohesive background surfaces, orange accent controls, and readable labels.
+- [ ] Hover, press, focus (`Cmd+L` in Study Browser URL field), and disable primary/secondary/destructive buttons across Light and Dark modes to verify hover (`#E86D00`), pressed (`#D85F00`), selected orange outline, and focus ring feedback.
+- [ ] Browse a light-themed website and a dark-themed website inside **Study Browser**; verify the StudyLock chrome adapts cleanly while webpage rendering inside `WKWebView` remains unmodified.
+- [ ] Enable macOS **Increase Contrast** and **VoiceOver** across main views and sheets to verify text legibility and accessible controls.
+
 ---
 
 ## Verification Scope Separation

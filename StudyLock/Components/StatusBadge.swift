@@ -2,6 +2,7 @@ import SwiftUI
 
 enum BadgeTone {
     case neutral
+    case brand
     case accent
     case success
     case warning
@@ -10,7 +11,7 @@ enum BadgeTone {
     var foreground: Color {
         switch self {
         case .neutral: StudyLockTheme.secondaryText
-        case .accent: StudyLockTheme.primaryAccent
+        case .brand, .accent: StudyLockTheme.accentText
         case .success: StudyLockTheme.activeEmerald
         case .warning: StudyLockTheme.warningAmber
         case .danger: StudyLockTheme.dangerCrimson
@@ -18,7 +19,14 @@ enum BadgeTone {
     }
 
     var background: Color {
-        foreground.opacity(0.11)
+        switch self {
+        case .neutral:
+            StudyLockTheme.subtleSurface
+        case .brand, .accent:
+            StudyLockTheme.accentSelection
+        case .success, .warning, .danger:
+            foreground.opacity(0.13)
+        }
     }
 }
 
@@ -41,7 +49,7 @@ struct StatusBadge: View {
 
     static func forSession(_ session: StudySessionRecord) -> StatusBadge {
         if session.state.isLocked && session.endedAt == nil {
-            return StatusBadge(title: "Active", systemImage: "lock.fill", tone: .accent)
+            return StatusBadge(title: "Active", systemImage: "lock.fill", tone: .brand)
         }
         switch session.endReason {
         case .completedNormally, .recoveredExpired:

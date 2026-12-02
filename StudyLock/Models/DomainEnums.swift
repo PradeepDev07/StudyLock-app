@@ -38,16 +38,16 @@ enum StrictnessLevel: String, Codable, CaseIterable, Sendable, Identifiable {
 }
 
 enum AppearancePreference: String, Codable, CaseIterable, Sendable, Identifiable {
-    case light
     case system
+    case light
     case dark
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .light: "Light (Default)"
-        case .system: "Match macOS"
+        case .system: "System"
+        case .light: "Light"
         case .dark: "Dark"
         }
     }

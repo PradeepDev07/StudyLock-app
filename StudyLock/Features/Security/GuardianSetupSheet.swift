@@ -51,6 +51,7 @@ struct GuardianSetupSheet: View {
         }
         .padding(StudyLockSpacing.xl)
         .frame(width: 560)
+        .background(StudyLockTheme.canvasBackground)
         .onDisappear {
             if guardianService.setupStage != .completed {
                 guardianService.cancelPendingSetup()

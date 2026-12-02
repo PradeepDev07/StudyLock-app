@@ -14,6 +14,8 @@ private final class MockWorkspaceController: WorkspaceControlling {
     var hiddenPIDs: [Int32] = []
     var activateSelfCallCount = 0
     var isObserving = false
+    var observerRegistrationCount = 0
+    var stopObservingCallCount = 0
     var shouldThrowOnPresentationOptions = false
 
     private var onLaunch: (@MainActor (WorkspaceApplicationSnapshot) -> Void)?
@@ -49,12 +51,14 @@ private final class MockWorkspaceController: WorkspaceControlling {
         onActivate: @escaping @MainActor (WorkspaceApplicationSnapshot) -> Void
     ) {
         isObserving = true
+        observerRegistrationCount += 1
         self.onLaunch = onLaunch
         self.onActivate = onActivate
     }
 
     func stopObserving() {
         isObserving = false
+        stopObservingCallCount += 1
         onLaunch = nil
         onActivate = nil
     }
@@ -278,14 +282,22 @@ final class RestrictionEngineAndSessionIntegrationTests: XCTestCase {
         XCTAssertTrue(failingProvider.isActive)
 
         failingProvider.shouldFailDeactivate = true
-        _ = try stack.sessionEngine.completeActiveSession(reason: .completedNormally)
-        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
-        XCTAssertEqual(stack.restrictionEngine.currentState, .recoveryRequired)
+        XCTAssertThrowsError(try stack.sessionEngine.completeActiveSession(reason: .completedNormally)) { error in
+            guard case SessionEngineError.restrictionDeactivationFailed = error else {
+                return XCTFail("Expected restrictionDeactivationFailed, got \(error)")
+            }
+        }
+        // Session must NOT report cleanly unlocked while deactivation failed
+        XCTAssertTrue(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.restrictionEngine.currentState, .deactivationFailed)
+        XCTAssertNotEqual(stack.sessionEngine.currentState, .unlocked)
 
-        // Retry cleanup once provider recovers
+        // Retry cleanup once provider recovers -> finishes pending unlock honestly
         failingProvider.shouldFailDeactivate = false
         try stack.sessionEngine.retryPendingRestrictionCleanup()
         XCTAssertEqual(stack.restrictionEngine.currentState, .inactive)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
     }
 
     @MainActor

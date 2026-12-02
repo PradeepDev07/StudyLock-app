@@ -13,14 +13,6 @@ struct RootContainerView: View {
         preferencesList.first
     }
 
-    private var colorSchemeOverride: ColorScheme? {
-        switch preferences?.preferredAppearance ?? .light {
-        case .light: .light
-        case .dark: .dark
-        case .system: nil
-        }
-    }
-
     var body: some View {
         Group {
             if let preferences, !preferences.hasCompletedOnboarding {
@@ -33,8 +25,19 @@ struct RootContainerView: View {
                 mainWorkspace
             }
         }
-        .preferredColorScheme(colorSchemeOverride)
+        .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+        .tint(StudyLockTheme.primaryAccent)
         .background(StudyLockTheme.canvasBackground)
+        .onAppear {
+            if let pref = preferences?.preferredAppearance {
+                coordinator.themeManager.apply(pref)
+            }
+        }
+        .onChange(of: preferences?.preferredAppearance) { _, newAppearance in
+            if let newAppearance {
+                coordinator.themeManager.apply(newAppearance)
+            }
+        }
         .onChange(of: coordinator.selectedSection) { _, newValue in
             coordinator.handleSectionSelectionChanged(to: newValue)
         }
@@ -140,16 +143,57 @@ struct RootContainerView: View {
             ) {
                 coordinator.pendingGuardianPrompt = nil
             }
+            .preferredColorScheme(coordinator.themeManager.preferredColorScheme)
+            .tint(StudyLockTheme.primaryAccent)
         }
     }
 
+    private var splitViewVisibilityBinding: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: {
+                coordinator.sidebarColumnState == .collapsed ? .detailOnly : .all
+            },
+            set: { newVisibility in
+                let mapped: SidebarColumnState = (newVisibility == .detailOnly) ? .collapsed : .expanded
+                if coordinator.sidebarColumnState != mapped {
+                    coordinator.setSidebarColumnState(mapped)
+                }
+            }
+        )
+    }
+
     private var mainWorkspace: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: splitViewVisibilityBinding) {
             VStack(spacing: 0) {
+                StudyLockBrandMark(style: .compactHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, StudyLockSpacing.md)
+                    .padding(.vertical, StudyLockSpacing.sm)
+
+                Divider()
+
                 List(coordinator.visibleSidebarSections, selection: $coordinator.selectedSection) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .font(StudyLockTypography.bodyMedium)
-                        .tag(section)
+                    let isSelected = coordinator.selectedSection == section
+                    HStack(spacing: StudyLockSpacing.xs + 2) {
+                        Image(systemName: section.systemImage)
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? StudyLockTheme.primaryAccent : StudyLockTheme.secondaryText)
+                            .frame(width: 18)
+
+                        Text(section.title)
+                            .font(StudyLockTypography.bodyMedium)
+                            .foregroundStyle(isSelected ? StudyLockTheme.primaryText : StudyLockTheme.secondaryText)
+
+                        Spacer()
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, StudyLockSpacing.xs)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                            .fill(isSelected ? StudyLockTheme.accentSelection : .clear)
+                    )
+                    .listRowBackground(Color.clear)
+                    .tag(section)
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
@@ -160,17 +204,11 @@ struct RootContainerView: View {
                     .padding(StudyLockSpacing.sm)
             }
             .background(StudyLockTheme.sidebarBackground)
-            .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 255)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 255)
         } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-                    detailContent
-                }
-                .padding(StudyLockSpacing.pagePadding)
-                .frame(maxWidth: StudyLockSpacing.maxContentWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            .background(StudyLockTheme.canvasBackground)
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(StudyLockTheme.canvasBackground)
         }
     }
 
@@ -180,7 +218,7 @@ struct RootContainerView: View {
         case .active: .success
         case .partial, .browserOnly: .accent
         case .authorizationRequired, .unsupported, .configuredOnly, .uncertain: .warning
-        case .failed, .recoveryRequired: .danger
+        case .failed, .recoveryRequired, .deactivationFailed: .danger
         case .unrestricted: .neutral
         }
 
@@ -221,21 +259,35 @@ struct RootContainerView: View {
     private var detailContent: some View {
         switch coordinator.selectedSection {
         case .dashboard:
-            DashboardView(coordinator: coordinator)
+            StudyLockScrollPage {
+                DashboardView(coordinator: coordinator)
+            }
         case .activeSession:
-            ActiveSessionContainerView(coordinator: coordinator)
+            StudyLockScrollPage(maxContentWidth: 1120) {
+                ActiveSessionContainerView(coordinator: coordinator)
+            }
         case .sessionSetup:
-            SessionSetupView(coordinator: coordinator)
+            StudyLockScrollPage(maxContentWidth: 1120) {
+                SessionSetupView(coordinator: coordinator)
+            }
         case .environments:
-            StudyEnvironmentsView(coordinator: coordinator)
+            StudyLockScrollPage {
+                StudyEnvironmentsView(coordinator: coordinator)
+            }
         case .presets:
-            PresetsOverviewView(coordinator: coordinator)
+            StudyLockScrollPage {
+                PresetsOverviewView(coordinator: coordinator)
+            }
         case .browser:
             StudyBrowserView(coordinator: coordinator)
         case .history:
-            HistoryView()
+            StudyLockScrollPage {
+                HistoryView()
+            }
         case .settings:
-            SettingsView(coordinator: coordinator)
+            StudyLockScrollPage(maxContentWidth: 1120) {
+                SettingsView(coordinator: coordinator)
+            }
         }
     }
 }

@@ -8,14 +8,16 @@ struct OnboardingView: View {
             VStack(spacing: StudyLockSpacing.xl) {
                 Spacer(minLength: StudyLockSpacing.xl)
 
-                VStack(spacing: StudyLockSpacing.sm) {
-                    Image(systemName: "lock.shield")
-                        .font(.system(size: 44, weight: .medium))
-                        .foregroundStyle(StudyLockTheme.primaryAccent)
+                VStack(spacing: StudyLockSpacing.md) {
+                    StudyLockBrandMark(style: .wordmark)
                         .padding(StudyLockSpacing.md)
                         .background(
-                            Circle()
-                                .fill(StudyLockTheme.primaryAccent.opacity(0.10))
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous)
+                                .fill(StudyLockTheme.cardSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous)
+                                .stroke(StudyLockTheme.hairlineBorder, lineWidth: 1)
                         )
 
                     Text("Welcome to StudyLock")
@@ -75,6 +77,7 @@ struct OnboardingView: View {
                     Text(description)
                         .font(StudyLockTypography.body)
                         .foregroundStyle(StudyLockTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

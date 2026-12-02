@@ -63,7 +63,7 @@ struct ActiveSessionView: View {
                     StatusBadge(
                         title: "Active Session",
                         systemImage: "timer",
-                        tone: .accent
+                        tone: .brand
                     )
 
                     Text(session.name)
@@ -127,7 +127,7 @@ struct ActiveSessionView: View {
                     VStack(spacing: StudyLockSpacing.xs) {
                         ProgressView(value: engine.progress)
                             .progressViewStyle(.linear)
-                            .tint(StudyLockTheme.activeEmerald)
+                            .tint(StudyLockTheme.primaryAccent)
                             .frame(maxWidth: 480)
                             .accessibilityLabel("Session progress")
                             .accessibilityValue("\(Int((engine.progress * 100).rounded())) percent")
@@ -146,7 +146,7 @@ struct ActiveSessionView: View {
                     value: startedAtText,
                     subtitle: "Actual start timestamp",
                     systemImage: "play.circle.fill",
-                    tone: .accent
+                    tone: .brand
                 )
 
                 MetricTileView(

@@ -26,7 +26,10 @@ struct HistoryView: View {
                     .foregroundStyle(StudyLockTheme.secondaryText)
             }
 
-            HStack(spacing: StudyLockSpacing.md) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 210, maximum: 420), spacing: StudyLockSpacing.md, alignment: .top)],
+                spacing: StudyLockSpacing.md
+            ) {
                 MetricTileView(
                     title: "Today's Focused Time",
                     value: metrics.todayStudySeconds > 0
@@ -34,7 +37,7 @@ struct HistoryView: View {
                         : "0m",
                     subtitle: "\(metrics.todayCompletedCount) completed today",
                     systemImage: "clock.fill",
-                    tone: .accent
+                    tone: .brand
                 )
 
                 MetricTileView(
@@ -54,6 +57,10 @@ struct HistoryView: View {
                     systemImage: "chart.bar.fill",
                     tone: .neutral
                 )
+            }
+
+            if !deduplicatedSessions.isEmpty {
+                recentFocusChartCard
             }
 
             CardContainer {
@@ -95,7 +102,7 @@ struct HistoryView: View {
                         .foregroundStyle(StudyLockTheme.secondaryText)
                 }
 
-                HStack(spacing: StudyLockSpacing.md) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.md, verticalSpacing: StudyLockSpacing.xxs) {
                     Label(
                         "Planned: \(DurationFormatting.humanDuration(seconds: session.durationSeconds))",
                         systemImage: "timer"
@@ -112,7 +119,7 @@ struct HistoryView: View {
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .padding(.top, 2)
 
-                HStack(spacing: StudyLockSpacing.md) {
+                WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.md, verticalSpacing: StudyLockSpacing.xxs) {
                     Text("Started: \(formattedTimestamp(session.startedAt))")
                     Text("Ended: \(isActive ? "Active" : formattedTimestamp(session.endedAt))")
                 }
@@ -123,6 +130,67 @@ struct HistoryView: View {
             Spacer()
 
             StatusBadge.forSession(session)
+        }
+    }
+
+    private var recentFocusChartCard: some View {
+        let chartSessions = Array(deduplicatedSessions.prefix(7).reversed())
+        let maxFocused = max(60.0, chartSessions.map(\.actualFocusedSeconds).max() ?? 60.0)
+
+        return CardContainer(padding: StudyLockSpacing.md) {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                HStack {
+                    Text("Recent Session Focus")
+                        .font(StudyLockTypography.sectionTitle)
+                        .foregroundStyle(StudyLockTheme.primaryText)
+                    Spacer()
+                    HStack(spacing: StudyLockSpacing.md) {
+                        legendDot(color: StudyLockTheme.primaryAccent, label: "Completed")
+                        legendDot(color: StudyLockTheme.secondaryText.opacity(0.35), label: "Other")
+                    }
+                }
+
+                HStack(alignment: .bottom, spacing: StudyLockSpacing.sm) {
+                    ForEach(chartSessions, id: \.sessionID) { session in
+                        let isCompleted = session.state == .completed && session.endReason != .cancelledBeforeStart
+                        let ratio = max(0.08, min(1.0, session.actualFocusedSeconds / maxFocused))
+
+                        VStack(spacing: StudyLockSpacing.xxs) {
+                            Text(DurationFormatting.humanDuration(seconds: session.actualFocusedSeconds))
+                                .font(StudyLockTypography.caption)
+                                .foregroundStyle(StudyLockTheme.secondaryText)
+                                .lineLimit(1)
+
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isCompleted ? StudyLockTheme.primaryAccent : StudyLockTheme.secondaryText.opacity(0.28))
+                                .frame(height: max(10, 76 * ratio))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(StudyLockTheme.hairlineBorder, lineWidth: isCompleted ? 0 : 1)
+                                )
+
+                            Text(session.name)
+                                .font(StudyLockTypography.caption)
+                                .foregroundStyle(StudyLockTheme.tertiaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.top, StudyLockSpacing.xs)
+            }
+        }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(label)
+                .font(StudyLockTypography.caption)
+                .foregroundStyle(StudyLockTheme.secondaryText)
         }
     }
 

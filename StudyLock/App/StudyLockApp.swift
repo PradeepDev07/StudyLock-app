@@ -53,13 +53,16 @@ struct StudyLockApp: App {
         )
 
         var watchdogInitiallyEnabled = false
+        var initialAppearance: AppearancePreference = .system
         do {
             let prefs = try container.mainContext.fetch(FetchDescriptor<AppPreferences>())
             watchdogInitiallyEnabled = prefs.first?.watchdogEnabled ?? false
+            initialAppearance = prefs.first?.preferredAppearance ?? .system
         } catch {
-            Self.logger.error("Failed reading AppPreferences for watchdog state: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Failed reading AppPreferences for startup configuration: \(error.localizedDescription, privacy: .public)")
         }
         let watchdogService = WatchdogService(auditLog: auditLog, initiallyEnabled: watchdogInitiallyEnabled)
+        let themeManager = ThemeManager(initialPreference: initialAppearance)
 
         let browserViewModel = StudyBrowserViewModel()
         let restrictionEngine = RestrictionEngine(
@@ -86,7 +89,8 @@ struct StudyLockApp: App {
             guardianService: guardianService,
             integrityService: integrityService,
             auditLog: auditLog,
-            watchdogService: watchdogService
+            watchdogService: watchdogService,
+            themeManager: themeManager
         )
         appCoordinator.performLaunchRecovery()
 
@@ -102,12 +106,15 @@ struct StudyLockApp: App {
                 coordinator: coordinator,
                 startupError: startupError
             )
-            .frame(minWidth: 940, minHeight: 640)
+            .frame(minWidth: 760, minHeight: 540)
             .onAppear {
                 appDelegate.coordinator = coordinator
             }
         }
         .modelContainer(modelContainer)
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1180, height: 760)
+        .commands {
+            SidebarCommands()
+        }
     }
 }

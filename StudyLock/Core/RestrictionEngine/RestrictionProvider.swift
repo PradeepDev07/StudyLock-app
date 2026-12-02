@@ -122,6 +122,7 @@ enum MacOSAppGuardPolicy {
 protocol WorkspaceControlling: AnyObject {
     var selfBundleIdentifier: String? { get }
     var isSelfActive: Bool { get }
+    var isObserving: Bool { get }
     var currentPresentationOptions: NSApplication.PresentationOptions { get }
 
     func runningApplications() -> [WorkspaceApplicationSnapshot]
@@ -142,17 +143,46 @@ private final class WorkspaceObserverBox: @unchecked Sendable {
     private let lock = NSLock()
     private weak var center: NotificationCenter?
     private var tokens: [NSObjectProtocol] = []
+    private var generation: UInt64 = 0
 
-    func replace(center: NotificationCenter, tokens: [NSObjectProtocol]) {
+    var hasActiveObservers: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !tokens.isEmpty
+    }
+
+    func beginGeneration() -> UInt64 {
         removeAll()
         lock.lock()
+        generation &+= 1
+        let next = generation
+        lock.unlock()
+        return next
+    }
+
+    func store(center: NotificationCenter, tokens: [NSObjectProtocol], forGeneration expectedGeneration: UInt64) {
+        lock.lock()
+        guard generation == expectedGeneration else {
+            lock.unlock()
+            for token in tokens {
+                center.removeObserver(token)
+            }
+            return
+        }
         self.center = center
         self.tokens = tokens
         lock.unlock()
     }
 
+    func isActive(generation expectedGeneration: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation == expectedGeneration && !tokens.isEmpty
+    }
+
     func removeAll() {
         lock.lock()
+        generation &+= 1
         let oldCenter = center
         let oldTokens = tokens
         center = nil
@@ -192,6 +222,10 @@ final class LiveWorkspaceController: WorkspaceControlling {
         NSApplication.shared.presentationOptions
     }
 
+    var isObserving: Bool {
+        observerBox.hasActiveObservers
+    }
+
     func runningApplications() -> [WorkspaceApplicationSnapshot] {
         workspace.runningApplications.map(Self.snapshot(from:))
     }
@@ -220,18 +254,20 @@ final class LiveWorkspaceController: WorkspaceControlling {
         onLaunch: @escaping @MainActor (WorkspaceApplicationSnapshot) -> Void,
         onActivate: @escaping @MainActor (WorkspaceApplicationSnapshot) -> Void
     ) {
+        let gen = observerBox.beginGeneration()
+        let box = observerBox
         let center = workspace.notificationCenter
         let launchToken = center.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
             object: nil,
             queue: nil
         ) { notification in
+            guard box.isActive(generation: gen) else { return }
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             let snapshot = app.map(Self.snapshot(from:))
             Self.dispatchToMainActor {
-                if let snapshot {
-                    onLaunch(snapshot)
-                }
+                guard box.isActive(generation: gen), let snapshot else { return }
+                onLaunch(snapshot)
             }
         }
 
@@ -240,16 +276,16 @@ final class LiveWorkspaceController: WorkspaceControlling {
             object: nil,
             queue: nil
         ) { notification in
+            guard box.isActive(generation: gen) else { return }
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             let snapshot = app.map(Self.snapshot(from:))
             Self.dispatchToMainActor {
-                if let snapshot {
-                    onActivate(snapshot)
-                }
+                guard box.isActive(generation: gen), let snapshot else { return }
+                onActivate(snapshot)
             }
         }
 
-        observerBox.replace(center: center, tokens: [launchToken, activateToken])
+        observerBox.store(center: center, tokens: [launchToken, activateToken], forGeneration: gen)
     }
 
     func stopObserving() {
@@ -362,11 +398,17 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
     let providerID = "macos_nsworkspace_app_guard"
     private(set) var isActive: Bool = false
     private(set) var isKioskPresentationEngaged: Bool = false
+    private(set) var isDeactivating: Bool = false
 
     var onBlockedAppEvent: (@MainActor (BlockedAppEvent) -> Void)?
 
     private let workspace: any WorkspaceControlling
     private var activeSnapshot: EnvironmentSnapshot?
+    private var activeActivationToken: UUID?
+
+    var hasResidualEnforcementState: Bool {
+        isActive || isKioskPresentationEngaged || workspace.isObserving || !workspace.currentPresentationOptions.isEmpty
+    }
 
     init(workspace: any WorkspaceControlling = LiveWorkspaceController()) {
         self.workspace = workspace
@@ -377,20 +419,25 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
     }
 
     func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
+        let token = UUID()
+        activeActivationToken = token
         activeSnapshot = snapshot
+        isDeactivating = false
         isActive = true
+
+        Self.logger.info("[UnlockTrace] op=appGuardActivate provider=\(self.providerID, privacy: .public) snapshot=\(snapshot.environmentName, privacy: .public) token=\(token.uuidString, privacy: .public)")
 
         if snapshot.restrictionPolicy.enforceAppGuard || snapshot.restrictionPolicy.blockExternalBrowsers {
             workspace.startObserving(
                 onLaunch: { [weak self] app in
-                    self?.enforceIfNeeded(for: app)
+                    self?.enforceIfNeeded(for: app, expectedToken: token)
                 },
                 onActivate: { [weak self] app in
-                    self?.enforceIfNeeded(for: app)
+                    self?.enforceIfNeeded(for: app, expectedToken: token)
                 }
             )
             for runningApp in workspace.runningApplications() {
-                enforceIfNeeded(for: runningApp)
+                enforceIfNeeded(for: runningApp, expectedToken: token)
             }
         }
 
@@ -404,22 +451,42 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
     }
 
     func deactivate() throws {
-        isActive = false
+        let wasActive = isActive
+        let wasObserving = workspace.isObserving
+        let wasKiosk = isKioskPresentationEngaged
+        isDeactivating = true
+        defer { isDeactivating = false }
+
+        activeActivationToken = nil
         activeSnapshot = nil
+        isActive = false
         workspace.stopObserving()
-        if isKioskPresentationEngaged || !workspace.currentPresentationOptions.isEmpty {
-            try workspace.setPresentationOptions([])
+
+        do {
+            if wasKiosk || !workspace.currentPresentationOptions.isEmpty {
+                try workspace.setPresentationOptions([])
+            }
+            isKioskPresentationEngaged = false
+            Self.logger.info("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) prevActive=\(wasActive, privacy: .public) prevObserving=\(wasObserving, privacy: .public) prevKiosk=\(wasKiosk, privacy: .public) nowObserving=\(self.workspace.isObserving, privacy: .public) result=deactivated")
+        } catch {
+            Self.logger.error("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) result=failed error=\(error.localizedDescription, privacy: .public)")
+            throw error
         }
-        isKioskPresentationEngaged = false
     }
 
     func healthStatus() -> ProviderHealthStatus {
-        isActive ? .active : .inactive
+        guard isActive else { return .inactive }
+        if let snapshot = activeSnapshot,
+           (snapshot.restrictionPolicy.enforceAppGuard || snapshot.restrictionPolicy.blockExternalBrowsers),
+           !workspace.isObserving {
+            return .degraded("NSWorkspace observer is unexpectedly inactive.")
+        }
+        return .active
     }
 
     func syncForegroundKioskPresentation() throws {
-        guard isActive, let snapshot = activeSnapshot else {
-            if isKioskPresentationEngaged {
+        guard isActive, !isDeactivating, let snapshot = activeSnapshot else {
+            if isKioskPresentationEngaged || !workspace.currentPresentationOptions.isEmpty {
                 try workspace.setPresentationOptions([])
                 isKioskPresentationEngaged = false
             }
@@ -441,8 +508,16 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
         }
     }
 
-    private func enforceIfNeeded(for app: WorkspaceApplicationSnapshot) {
-        guard isActive, let snapshot = activeSnapshot, !app.isTerminated else { return }
+    private func enforceIfNeeded(for app: WorkspaceApplicationSnapshot, expectedToken: UUID) {
+        guard !isDeactivating,
+              isActive,
+              activeActivationToken == expectedToken,
+              let snapshot = activeSnapshot,
+              !app.isTerminated else {
+            let bundleID = app.bundleIdentifier ?? "unknown.bundle"
+            Self.logger.debug("[UnlockTrace] op=appGuardIgnoredStaleCallback bundleID=\(bundleID, privacy: .public) isActive=\(self.isActive, privacy: .public) isDeactivating=\(self.isDeactivating, privacy: .public)")
+            return
+        }
         let evaluation = MacOSAppGuardPolicy.evaluate(
             application: app,
             snapshot: snapshot,
@@ -462,7 +537,7 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
             : (hidden ? "Hidden (Termination Requested)" : "Flagged")
 
         let bundleID = app.bundleIdentifier ?? "unknown.bundle"
-        Self.logger.info("App Guard \(actionDescription, privacy: .public) '\(app.localizedName, privacy: .public)' (\(bundleID, privacy: .public)).")
+        Self.logger.info("[UnlockTrace] op=appGuardEnforce bundleID=\(bundleID, privacy: .public) action=\(actionDescription, privacy: .public) pid=\(app.pid, privacy: .public)")
         onBlockedAppEvent?(
             BlockedAppEvent(
                 bundleIdentifier: bundleID,

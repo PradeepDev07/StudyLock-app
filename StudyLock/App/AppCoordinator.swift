@@ -11,6 +11,11 @@ struct GuardianPromptRequest: Identifiable {
     let onAuthorized: @MainActor (GuardianAuthorizationOutcome) -> Void
 }
 
+enum SidebarColumnState: String, Equatable, Sendable {
+    case expanded
+    case collapsed
+}
+
 enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
     case dashboard
     case activeSession
@@ -54,6 +59,10 @@ enum AppNavigationSection: String, CaseIterable, Identifiable, Sendable {
 @Observable
 final class AppCoordinator {
     var selectedSection: AppNavigationSection = .dashboard
+    var sidebarColumnState: SidebarColumnState = .expanded
+    private(set) var isBrowserImmersive: Bool = false
+    private var sidebarStateBeforeImmersive: SidebarColumnState?
+
     let sessionEngine: SessionEngine
     let restrictionEngine: RestrictionEngine
     let browserViewModel: StudyBrowserViewModel
@@ -63,6 +72,7 @@ final class AppCoordinator {
     let integrityService: SessionIntegrityService
     let auditLog: SecurityAuditLog
     let watchdogService: (any WatchdogControlling)?
+    let themeManager: ThemeManager
 
     var environments: [StudyEnvironmentConfiguration] = []
     var selectedEnvironmentID: UUID?
@@ -83,7 +93,8 @@ final class AppCoordinator {
         guardianService: GuardianAuthorizationService? = nil,
         integrityService: SessionIntegrityService? = nil,
         auditLog: SecurityAuditLog? = nil,
-        watchdogService: (any WatchdogControlling)? = nil
+        watchdogService: (any WatchdogControlling)? = nil,
+        themeManager: ThemeManager? = nil
     ) {
         let resolvedBrowser = browserViewModel ?? StudyBrowserViewModel()
         let resolvedRestrictions = restrictionEngine ?? RestrictionEngine(browserViewModel: resolvedBrowser)
@@ -103,6 +114,7 @@ final class AppCoordinator {
         self.integrityService = resolvedIntegrity
         self.auditLog = resolvedAudit
         self.watchdogService = watchdogService
+        self.themeManager = themeManager ?? ThemeManager()
 
         sessionEngine.onSessionCompleted = { [weak self] completedSession in
             self?.handleSessionCompleted(completedSession)
@@ -121,7 +133,7 @@ final class AppCoordinator {
     }
 
     var canRetryRestrictionCleanup: Bool {
-        restrictionEngine.currentState == .recoveryRequired
+        restrictionEngine.currentState == .recoveryRequired || restrictionEngine.currentState == .deactivationFailed
     }
 
     var currentState: SessionState {
@@ -250,6 +262,9 @@ final class AppCoordinator {
     }
 
     func handleSectionSelectionChanged(to section: AppNavigationSection) {
+        if section != .browser && isBrowserImmersive {
+            exitBrowserImmersive(restoreSidebar: true)
+        }
         if section == .sessionSetup {
             if sessionEngine.hasActiveSession {
                 selectedSection = .activeSession
@@ -258,6 +273,45 @@ final class AppCoordinator {
             sessionEngine.enterConfiguration()
         } else if section == .browser {
             syncBrowserPreviewIfIdle()
+        }
+    }
+
+    func setSidebarColumnState(_ newState: SidebarColumnState) {
+        sidebarColumnState = newState
+        // If user explicitly re-expands the sidebar via native controls while immersive,
+        // keep sidebar expanded and exit immersive mode without snapping sidebar closed.
+        if isBrowserImmersive && newState == .expanded {
+            isBrowserImmersive = false
+            sidebarStateBeforeImmersive = nil
+        }
+    }
+
+    func toggleSidebarVisibility() {
+        setSidebarColumnState(sidebarColumnState == .expanded ? .collapsed : .expanded)
+    }
+
+    func enterBrowserImmersive() {
+        selectedSection = .browser
+        guard !isBrowserImmersive else { return }
+        sidebarStateBeforeImmersive = sidebarColumnState
+        sidebarColumnState = .collapsed
+        isBrowserImmersive = true
+    }
+
+    func exitBrowserImmersive(restoreSidebar: Bool = true) {
+        guard isBrowserImmersive else { return }
+        isBrowserImmersive = false
+        if restoreSidebar {
+            sidebarColumnState = sidebarStateBeforeImmersive ?? .expanded
+        }
+        sidebarStateBeforeImmersive = nil
+    }
+
+    func toggleBrowserImmersive() {
+        if isBrowserImmersive {
+            exitBrowserImmersive(restoreSidebar: true)
+        } else {
+            enterBrowserImmersive()
         }
     }
 
@@ -438,6 +492,9 @@ final class AppCoordinator {
     private func handleSessionCompleted(_ session: StudySessionRecord) {
         guard presentedCompletedSessionID != session.sessionID else { return }
         presentedCompletedSessionID = session.sessionID
+        if isBrowserImmersive {
+            exitBrowserImmersive(restoreSidebar: true)
+        }
         syncBrowserPreviewIfIdle()
         selectedSection = .activeSession
     }

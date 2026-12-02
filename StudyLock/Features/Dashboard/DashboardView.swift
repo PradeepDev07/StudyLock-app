@@ -24,6 +24,14 @@ struct DashboardView: View {
         return metrics.todayCompletedCount == 1 ? "1 completed session" : "\(metrics.todayCompletedCount) completed sessions"
     }
 
+    private var metricGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 205, maximum: 420), spacing: StudyLockSpacing.md, alignment: .top)]
+    }
+
+    private var cardGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 320, maximum: 560), spacing: StudyLockSpacing.md, alignment: .top)]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.xl) {
             headerSection
@@ -60,103 +68,137 @@ struct DashboardView: View {
     private func activeSessionBanner(session: StudySessionRecord) -> some View {
         CardContainer(padding: StudyLockSpacing.lg) {
             VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
-                HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                    VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                        HStack(spacing: StudyLockSpacing.xs) {
-                            StatusBadge(
-                                title: "Active Session Running",
-                                systemImage: "timer",
-                                tone: .accent
-                            )
-                            if let envSnap = coordinator.sessionEngine.activeEnvironmentSnapshot {
-                                StatusBadge(
-                                    title: envSnap.environmentName,
-                                    systemImage: "square.stack.3d.up",
-                                    tone: .neutral
-                                )
-                            }
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                        activeSessionBannerInfo(session: session)
+                        Spacer(minLength: StudyLockSpacing.md)
+                        activeSessionBannerControls
+                    }
 
-                        Text(session.name)
-                            .font(StudyLockTypography.sectionTitle)
-                            .foregroundStyle(StudyLockTheme.primaryText)
-                            .padding(.top, StudyLockSpacing.xxs)
-
-                        if !session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(session.goal)
-                                .font(StudyLockTypography.caption)
-                                .foregroundStyle(StudyLockTheme.secondaryText)
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                        activeSessionBannerInfo(session: session)
+                        HStack {
+                            activeSessionBannerControls
+                            Spacer()
                         }
                     }
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: StudyLockSpacing.xxs) {
-                        Text(DurationFormatting.countdownString(for: coordinator.sessionEngine.remainingSeconds))
-                            .font(StudyLockTypography.metricValue)
-                            .foregroundStyle(StudyLockTheme.activeEmerald)
-                            .accessibilityLabel("Remaining session time")
-                            .accessibilityValue(DurationFormatting.countdownString(for: coordinator.sessionEngine.remainingSeconds))
-
-                        Text("Remaining")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-
-                    Button {
-                        coordinator.openStudyBrowser()
-                    } label: {
-                        Label("Browser", systemImage: "globe")
-                    }
-                    .buttonStyle(SecondaryActionButtonStyle())
-
-                    Button {
-                        coordinator.selectedSection = .activeSession
-                    } label: {
-                        Label("View Session", systemImage: "arrow.right.circle.fill")
-                    }
-                    .buttonStyle(PrimaryActionButtonStyle(tint: StudyLockTheme.activeEmerald))
                 }
 
                 ProgressView(value: coordinator.sessionEngine.progress)
                     .progressViewStyle(.linear)
-                    .tint(StudyLockTheme.activeEmerald)
+                    .tint(StudyLockTheme.primaryAccent)
             }
+        }
+    }
+
+    private func activeSessionBannerInfo(session: StudySessionRecord) -> some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
+                StatusBadge(
+                    title: "Active Session Running",
+                    systemImage: "timer",
+                    tone: .brand
+                )
+                if let envSnap = coordinator.sessionEngine.activeEnvironmentSnapshot {
+                    StatusBadge(
+                        title: envSnap.environmentName,
+                        systemImage: "square.stack.3d.up",
+                        tone: .neutral
+                    )
+                }
+            }
+
+            Text(session.name)
+                .font(StudyLockTypography.sectionTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, StudyLockSpacing.xxs)
+
+            if !session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(session.goal)
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var activeSessionBannerControls: some View {
+        HStack(spacing: StudyLockSpacing.md) {
+            VStack(alignment: .trailing, spacing: StudyLockSpacing.xxs) {
+                Text(DurationFormatting.countdownString(for: coordinator.sessionEngine.remainingSeconds))
+                    .font(StudyLockTypography.metricValue)
+                    .foregroundStyle(StudyLockTheme.accentText)
+                    .accessibilityLabel("Remaining session time")
+                    .accessibilityValue(DurationFormatting.countdownString(for: coordinator.sessionEngine.remainingSeconds))
+
+                Text("Remaining")
+                    .font(StudyLockTypography.caption)
+                    .foregroundStyle(StudyLockTheme.secondaryText)
+            }
+
+            Button {
+                coordinator.openStudyBrowser()
+            } label: {
+                Label("Browser", systemImage: "globe")
+            }
+            .buttonStyle(SecondaryActionButtonStyle())
+
+            Button {
+                coordinator.selectedSection = .activeSession
+            } label: {
+                Label("View Session", systemImage: "arrow.right.circle.fill")
+            }
+            .buttonStyle(PrimaryActionButtonStyle())
         }
     }
 
     private var headerSection: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                Text("Dashboard")
-                    .font(StudyLockTypography.pageTitle)
-                    .foregroundStyle(StudyLockTheme.primaryText)
-
-                Text("Configure study environments, inspect supported restrictions, and run focused sessions.")
-                    .font(StudyLockTypography.body)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
+                headerTitleStack
+                Spacer(minLength: StudyLockSpacing.md)
+                newStudySessionButton
             }
 
-            Spacer()
-
-            Button {
-                coordinator.openNewSession(preferences: preferencesList.first)
-            } label: {
-                Label("New Study Session", systemImage: "plus")
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                headerTitleStack
+                newStudySessionButton
             }
-            .buttonStyle(PrimaryActionButtonStyle())
-            .disabled(!coordinator.currentState.isConfigurationEditable)
         }
     }
 
+    private var headerTitleStack: some View {
+        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
+            Text("Dashboard")
+                .font(StudyLockTypography.pageTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+
+            Text("Configure study environments, inspect supported restrictions, and run focused sessions.")
+                .font(StudyLockTypography.body)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var newStudySessionButton: some View {
+        Button {
+            coordinator.openNewSession(preferences: preferencesList.first)
+        } label: {
+            Label("New Study Session", systemImage: "plus")
+        }
+        .buttonStyle(PrimaryActionButtonStyle())
+        .disabled(!coordinator.currentState.isConfigurationEditable)
+    }
+
     private var metricsRow: some View {
-        HStack(spacing: StudyLockSpacing.md) {
+        LazyVGrid(columns: metricGridColumns, spacing: StudyLockSpacing.md) {
             MetricTileView(
                 title: "Today's Study Time",
                 value: todayStudyText,
                 subtitle: todayStudySubtitle,
                 systemImage: "clock.fill",
-                tone: .accent
+                tone: .brand
             )
 
             MetricTileView(
@@ -172,7 +214,7 @@ struct DashboardView: View {
                 value: coordinator.currentState.displayTitle,
                 subtitle: coordinator.isSessionLocked ? "Snapshot locked" : "Configuration editable",
                 systemImage: coordinator.isSessionLocked ? "lock.fill" : "lock.open.fill",
-                tone: coordinator.isSessionLocked ? .success : .neutral
+                tone: coordinator.isSessionLocked ? .brand : .neutral
             )
 
             MetricTileView(
@@ -180,7 +222,7 @@ struct DashboardView: View {
                 value: "\(coordinator.environments.count)",
                 subtitle: coordinator.activeOrSelectedEnvironment?.name ?? "None configured",
                 systemImage: "square.stack.3d.up",
-                tone: .accent
+                tone: .brand
             )
         }
     }
@@ -197,34 +239,44 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.plain)
                 .font(StudyLockTypography.caption)
-                .foregroundStyle(StudyLockTheme.primaryAccent)
+                .foregroundStyle(StudyLockTheme.accentText)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: StudyLockSpacing.md), GridItem(.flexible(), spacing: StudyLockSpacing.md)], spacing: StudyLockSpacing.md) {
-                ForEach(coordinator.environments.prefix(4)) { env in
-                    CardContainer(padding: StudyLockSpacing.md) {
+            LazyVGrid(columns: cardGridColumns, spacing: StudyLockSpacing.md) {
+                ForEach(coordinator.environments.prefix(6)) { env in
+                    CardContainer(
+                        padding: StudyLockSpacing.md,
+                        isHighlighted: coordinator.selectedEnvironmentID == env.id,
+                        fillHeight: true
+                    ) {
                         VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                                    HStack(spacing: StudyLockSpacing.xs) {
-                                        Text(env.name)
-                                            .font(StudyLockTypography.cardTitle)
-                                            .foregroundStyle(StudyLockTheme.primaryText)
-                                        if env.isDefault {
-                                            StatusBadge(title: "Default", systemImage: "star.fill", tone: .accent)
-                                        }
-                                    }
-                                    if !env.summary.isEmpty {
-                                        Text(env.summary)
-                                            .font(StudyLockTypography.caption)
-                                            .foregroundStyle(StudyLockTheme.secondaryText)
-                                            .lineLimit(2)
-                                    }
+                            HStack(alignment: .top, spacing: StudyLockSpacing.xs) {
+                                Text(env.name)
+                                    .font(StudyLockTypography.cardTitle)
+                                    .foregroundStyle(StudyLockTheme.primaryText)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .layoutPriority(1)
+
+                                Spacer(minLength: StudyLockSpacing.xs)
+
+                                if env.isDefault {
+                                    StatusBadge(title: "Default", systemImage: "star.fill", tone: .brand)
+                                        .fixedSize()
                                 }
-                                Spacer()
                             }
 
-                            HStack(spacing: StudyLockSpacing.xs) {
+                            if !env.summary.isEmpty {
+                                Text(env.summary)
+                                    .font(StudyLockTypography.caption)
+                                    .foregroundStyle(StudyLockTheme.secondaryText)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer(minLength: 0)
+
+                            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
                                 StatusBadge(
                                     title: env.restrictionPolicy.preset.shortLabel,
                                     systemImage: env.restrictionPolicy.preset.systemImage,
@@ -240,6 +292,11 @@ struct DashboardView: View {
                                     systemImage: "globe",
                                     tone: .neutral
                                 )
+                            }
+
+                            Divider()
+
+                            HStack {
                                 Spacer()
                                 Button("Start Setup") {
                                     coordinator.openNewSession(from: env, preferences: preferencesList.first)
@@ -266,33 +323,42 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.plain)
                 .font(StudyLockTypography.caption)
-                .foregroundStyle(StudyLockTheme.primaryAccent)
+                .foregroundStyle(StudyLockTheme.accentText)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: StudyLockSpacing.md), GridItem(.flexible(), spacing: StudyLockSpacing.md)], spacing: StudyLockSpacing.md) {
+            LazyVGrid(columns: cardGridColumns, spacing: StudyLockSpacing.md) {
                 ForEach(presets) { preset in
-                    CardContainer(padding: StudyLockSpacing.md) {
+                    CardContainer(padding: StudyLockSpacing.md, fillHeight: true) {
                         VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-                                    Text(preset.name)
-                                        .font(StudyLockTypography.cardTitle)
-                                        .foregroundStyle(StudyLockTheme.primaryText)
+                            HStack(alignment: .top, spacing: StudyLockSpacing.xs) {
+                                Text(preset.name)
+                                    .font(StudyLockTypography.cardTitle)
+                                    .foregroundStyle(StudyLockTheme.primaryText)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .layoutPriority(1)
 
-                                    Text(preset.summary)
-                                        .font(StudyLockTypography.caption)
-                                        .foregroundStyle(StudyLockTheme.secondaryText)
-                                        .lineLimit(2)
-                                }
-                                Spacer()
+                                Spacer(minLength: StudyLockSpacing.xs)
+
                                 StatusBadge(
                                     title: "\(preset.durationMinutes)m",
                                     systemImage: "timer",
-                                    tone: .accent
+                                    tone: .brand
                                 )
+                                .fixedSize()
                             }
 
-                            HStack(spacing: StudyLockSpacing.xs) {
+                            if !preset.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(preset.summary)
+                                    .font(StudyLockTypography.caption)
+                                    .foregroundStyle(StudyLockTheme.secondaryText)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer(minLength: 0)
+
+                            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xxs) {
                                 StatusBadge(
                                     title: preset.strictness.shortLabel,
                                     systemImage: preset.strictness.systemImage,
@@ -310,9 +376,12 @@ struct DashboardView: View {
                                     systemImage: "globe",
                                     tone: .neutral
                                 )
+                            }
 
+                            Divider()
+
+                            HStack {
                                 Spacer()
-
                                 Button("Use") {
                                     coordinator.openNewSession(from: preset, preferences: preferencesList.first)
                                 }
@@ -339,7 +408,7 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
                     .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                    .foregroundStyle(StudyLockTheme.accentText)
                 }
             }
 
@@ -355,7 +424,7 @@ struct DashboardView: View {
                 } else {
                     VStack(spacing: StudyLockSpacing.xs) {
                         ForEach(sessions.prefix(5)) { session in
-                            HStack {
+                            HStack(alignment: .top, spacing: StudyLockSpacing.sm) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(session.name)
                                         .font(StudyLockTypography.bodyMedium)
@@ -363,9 +432,11 @@ struct DashboardView: View {
                                     Text(recentSessionSubtitle(for: session))
                                         .font(StudyLockTypography.caption)
                                         .foregroundStyle(StudyLockTheme.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Spacer()
+                                Spacer(minLength: StudyLockSpacing.sm)
                                 StatusBadge.forSession(session)
+                                    .fixedSize()
                             }
                             .padding(.vertical, StudyLockSpacing.xxs)
                             if session.sessionID != sessions.prefix(5).last?.sessionID {
