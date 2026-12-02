@@ -472,14 +472,14 @@ struct SettingsView: View {
 
                 HStack {
                     Text("Installed Build:")
-                        .font(StudyLockTypography.captionBold)
+                        .font(StudyLockTypography.caption)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                     Text(AppVersionInfo.current().formattedDisplay)
-                        .font(StudyLockTypography.monoSmall)
+                        .font(StudyLockTypography.monoCode)
                         .foregroundStyle(StudyLockTheme.primaryText)
                     Spacer()
                     Text("com.studylock.app (arm64)")
-                        .font(StudyLockTypography.monoSmall)
+                        .font(StudyLockTypography.monoCode)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                 }
             }
