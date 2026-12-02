@@ -152,7 +152,7 @@ struct HistoryView: View {
 
                 HStack(alignment: .bottom, spacing: StudyLockSpacing.sm) {
                     ForEach(chartSessions, id: \.sessionID) { session in
-                        let isCompleted = session.state == .completed && session.endReason != .cancelledBeforeStart
+                        let isCompleted = session.endReason == .completedNormally || session.endReason == .recoveredExpired
                         let ratio = max(0.08, min(1.0, session.actualFocusedSeconds / maxFocused))
 
                         VStack(spacing: StudyLockSpacing.xxs) {

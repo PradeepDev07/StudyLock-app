@@ -246,8 +246,8 @@ struct DashboardView: View {
                 ForEach(coordinator.environments.prefix(6)) { env in
                     CardContainer(
                         padding: StudyLockSpacing.md,
-                        isHighlighted: coordinator.selectedEnvironmentID == env.id,
-                        fillHeight: true
+                        fillHeight: true,
+                        isHighlighted: coordinator.selectedEnvironmentID == env.id
                     ) {
                         VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
                             HStack(alignment: .top, spacing: StudyLockSpacing.xs) {
