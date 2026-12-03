@@ -12,10 +12,14 @@ struct StudyBrowserRootView: View {
     var body: some View {
         VStack(spacing: isImmersive ? 0 : StudyLockSpacing.sm) {
             if isImmersive {
-                immersiveToolbar
+                VStack(spacing: 0) {
+                    tabStrip
+                    immersiveToolbar
+                }
             } else {
                 VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
                     header
+                    tabStrip
                     toolbar
                     if !browser.allowedWebsites.isEmpty {
                         allowedSites
@@ -63,7 +67,51 @@ struct StudyBrowserRootView: View {
             .frame(width: 0, height: 0)
             .opacity(0.001)
             .accessibilityHidden(true)
+            Button("New Tab", action: createNewTab)
+                .keyboardShortcut("t", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+            Button("Close Tab", action: browser.closeActiveTab)
+                .keyboardShortcut("w", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+            Button("Reload", action: browser.reload)
+                .keyboardShortcut("r", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+            Button("Back", action: browser.goBack)
+                .keyboardShortcut("[", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+            Button("Forward", action: browser.goForward)
+                .keyboardShortcut("]", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+            Button("Previous Tab") {
+                browser.selectAdjacentTab(offset: -1)
+            }
+            .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
+            Button("Next Tab") {
+                browser.selectAdjacentTab(offset: 1)
+            }
+            .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
         }
+    }
+
+    private func createNewTab() {
+        browser.newTab()
+        addressBarFocused = true
     }
 
     private var header: some View {
@@ -114,6 +162,84 @@ struct StudyBrowserRootView: View {
                 }
             }
         }
+    }
+
+    private var tabStrip: some View {
+        HStack(spacing: StudyLockSpacing.xs) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: StudyLockSpacing.xs) {
+                    ForEach(browser.tabs) { tab in
+                        HStack(spacing: 0) {
+                            Button {
+                                browser.selectTab(tab.id)
+                            } label: {
+                                HStack(spacing: StudyLockSpacing.xs) {
+                                    if tab.isLoading {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .tint(StudyLockTheme.primaryAccent)
+                                    } else {
+                                        Image(systemName: "globe")
+                                            .foregroundStyle(
+                                                tab.id == browser.activeTabID
+                                                    ? StudyLockTheme.primaryAccent
+                                                    : StudyLockTheme.secondaryText
+                                            )
+                                    }
+                                    Text(tab.displayTitle)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .font(StudyLockTypography.caption)
+                                .foregroundStyle(StudyLockTheme.primaryText)
+                                .frame(minWidth: 76, maxWidth: 168, alignment: .leading)
+                                .padding(.leading, StudyLockSpacing.sm)
+                                .padding(.vertical, StudyLockSpacing.xs + 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Switch to \(tab.displayTitle)")
+                            .accessibilityAddTraits(tab.id == browser.activeTabID ? .isSelected : [])
+
+                            Button {
+                                browser.closeTab(tab.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(StudyLockTheme.secondaryText)
+                                    .frame(width: 24, height: 26)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close \(tab.displayTitle)")
+                        }
+                        .background(
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                                .fill(
+                                    tab.id == browser.activeTabID
+                                        ? StudyLockTheme.accentSelection
+                                        : StudyLockTheme.cardSurface
+                                )
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                                .stroke(StudyLockTheme.hairlineBorder, lineWidth: 1)
+                        }
+                    }
+                }
+            }
+
+            Button(action: createNewTab) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(BrandIconButtonStyle())
+            .accessibilityLabel("New Tab")
+            .help("New Tab (⌘T)")
+        }
+        .padding(.horizontal, isImmersive ? StudyLockSpacing.md : 0)
+        .padding(.vertical, StudyLockSpacing.xs)
+        .background(isImmersive ? StudyLockTheme.canvasBackground : .clear)
     }
 
     private var immersiveToolbar: some View {
@@ -286,6 +412,7 @@ struct StudyBrowserRootView: View {
     private var browserContent: some View {
         ZStack {
             BrowserWebViewContainer(controller: browser)
+                .id(browser.activeTabID)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if let blocked = browser.blockedState {

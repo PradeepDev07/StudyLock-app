@@ -45,8 +45,35 @@ struct BrowserState: Equatable {
 
 struct BrowserTab: Equatable, Identifiable {
     let id: UUID
+    var title = ""
+    var url: URL?
+    var isLoading = false
+    var canGoBack = false
+    var canGoForward = false
 
     init(id: UUID = UUID()) {
         self.id = id
+    }
+
+    init(
+        id: UUID,
+        title: String,
+        url: URL?,
+        isLoading: Bool,
+        canGoBack: Bool,
+        canGoForward: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.isLoading = isLoading
+        self.canGoBack = canGoBack
+        self.canGoForward = canGoForward
+    }
+
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if let host = url?.host { return host }
+        return "New Tab"
     }
 }

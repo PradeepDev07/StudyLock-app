@@ -202,6 +202,7 @@ struct RootContainerView: View {
                     .padding(.horizontal, StudyLockSpacing.sm)
                     .padding(.vertical, StudyLockSpacing.xs)
                 }
+                .frame(minHeight: 0, maxHeight: .infinity)
 
                 Divider()
 
@@ -209,6 +210,7 @@ struct RootContainerView: View {
                     .padding(StudyLockSpacing.sm)
             }
             .background(StudyLockTheme.sidebarBackground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 255)
         } detail: {
             detailContent

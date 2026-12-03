@@ -6,11 +6,10 @@ import WebKit
 
 @MainActor
 @Observable
-final class BrowserController {
+final class BrowserTabController {
     private static let logger = Logger(subsystem: "com.studylock.app", category: "BrowserController")
 
     private(set) var state = BrowserState()
-    private(set) var activeTab = BrowserTab()
     private(set) var allowedWebsites: [AllowedWebsiteEntry] = []
     private(set) var browserSettings = BrowserSettings()
     private(set) var isEnforcingAllowlist = false
@@ -483,7 +482,7 @@ final class BrowserController {
         }
     }
 
-    private static func makeWebView() -> WKWebView {
+    static func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.preferences.isElementFullscreenEnabled = true
@@ -581,5 +580,259 @@ final class BrowserController {
                 }
             }
         ]
+    }
+}
+
+@MainActor
+@Observable
+final class BrowserController {
+    private let webViewFactory: @MainActor () -> WKWebView
+    private var tabControllers: [UUID: BrowserTabController]
+    private(set) var tabIDs: [UUID]
+    private(set) var activeTabID: UUID
+    private(set) var allowedWebsites: [AllowedWebsiteEntry] = []
+    private(set) var browserSettings = BrowserSettings()
+    private(set) var isEnforcingAllowlist = false
+    private(set) var activeScopeName = "Open Browser"
+    private(set) var sessionSnapshot: EnvironmentSnapshot?
+
+    private var activeController: BrowserTabController {
+        guard let controller = tabControllers[activeTabID] else {
+            preconditionFailure("The active browser tab must have a controller.")
+        }
+        return controller
+    }
+
+    var tabs: [BrowserTab] {
+        tabIDs.compactMap { id in
+            guard let controller = tabControllers[id] else { return nil }
+            return BrowserTab(
+                id: id,
+                title: controller.pageTitle,
+                url: controller.currentURL,
+                isLoading: controller.isLoading,
+                canGoBack: controller.canGoBack,
+                canGoForward: controller.canGoForward
+            )
+        }
+    }
+
+    var activeTab: BrowserTab {
+        tabs.first(where: { $0.id == activeTabID }) ?? BrowserTab(id: activeTabID)
+    }
+
+    var state: BrowserState { activeController.state }
+    var webView: WKWebView? { activeController.webView }
+    var isWebViewAttached: Bool { activeController.isWebViewAttached }
+    var isSessionSnapshotLocked: Bool { sessionSnapshot != nil }
+    var currentURL: URL? { activeController.currentURL }
+    var lastCommittedURL: URL? { activeController.lastCommittedURL }
+    var pendingURL: URL? { activeController.pendingURL }
+    var lastFailedURL: URL? { activeController.lastFailedURL }
+    var pageTitle: String { activeController.pageTitle }
+    var addressBarText: String { activeController.addressBarText }
+    var isLoading: Bool { activeController.isLoading }
+    var estimatedProgress: Double { activeController.estimatedProgress }
+    var canGoBack: Bool { activeController.canGoBack }
+    var canGoForward: Bool { activeController.canGoForward }
+    var blockedState: BrowserError? { activeController.blockedState }
+    var navigationErrorMessage: String? { activeController.navigationErrorMessage }
+    var blockedSubframeCount: Int { activeController.blockedSubframeCount }
+    var isHTMLFullscreenActive: Bool { activeController.isHTMLFullscreenActive }
+
+    convenience init() {
+        self.init(webViewFactory: BrowserTabController.makeWebView)
+    }
+
+    init(webViewFactory: @escaping @MainActor () -> WKWebView) {
+        self.webViewFactory = webViewFactory
+        let initialID = UUID()
+        tabIDs = [initialID]
+        activeTabID = initialID
+        tabControllers = [
+            initialID: BrowserTabController(webViewFactory: webViewFactory)
+        ]
+    }
+
+    func newTab() {
+        let id = UUID()
+        tabControllers[id] = makeTabController()
+        tabIDs.append(id)
+        activeTabID = id
+    }
+
+    func selectTab(_ id: UUID) {
+        guard tabControllers[id] != nil else { return }
+        activeTabID = id
+    }
+
+    func selectAdjacentTab(offset: Int) {
+        guard let currentIndex = tabIDs.firstIndex(of: activeTabID), !tabIDs.isEmpty else { return }
+        let nextIndex = (currentIndex + offset % tabIDs.count + tabIDs.count) % tabIDs.count
+        activeTabID = tabIDs[nextIndex]
+    }
+
+    func closeTab(_ id: UUID) {
+        guard let closingIndex = tabIDs.firstIndex(of: id),
+              let closingController = tabControllers.removeValue(forKey: id) else {
+            return
+        }
+
+        let wasActive = activeTabID == id
+        tabIDs.remove(at: closingIndex)
+        closingController.dispose()
+
+        if tabIDs.isEmpty {
+            newTab()
+        } else if wasActive {
+            activeTabID = tabIDs[min(max(closingIndex - 1, 0), tabIDs.count - 1)]
+        }
+    }
+
+    func closeActiveTab() {
+        closeTab(activeTabID)
+    }
+
+    func createWebView() -> WKWebView {
+        activeController.createWebView()
+    }
+
+    func attachWebView(_ candidate: WKWebView) {
+        guard let owner = tabControllers.values.first(where: { $0.webView === candidate }) else {
+            Self.logRejectedAttachment()
+            return
+        }
+        owner.attachWebView(candidate)
+    }
+
+    func detachWebView(_ candidate: WKWebView) {
+        tabControllers.values.first(where: { $0.webView === candidate })?.detachWebView(candidate)
+    }
+
+    func navigate(to url: URL) { activeController.navigate(to: url) }
+    func navigateToAddressBarInput() { activeController.navigateToAddressBarInput() }
+    func setAddressBarText(_ value: String) { activeController.setAddressBarText(value) }
+    func openHomepage() { activeController.openHomepage() }
+    func openAllowedWebsite(_ entry: AllowedWebsiteEntry) { activeController.openAllowedWebsite(entry) }
+    func reload() { activeController.reload() }
+    func goBack() { activeController.goBack() }
+    func goForward() { activeController.goForward() }
+    func stopLoading() { activeController.stopLoading() }
+    func restoreSession() { activeController.restoreSession() }
+    func dismissError() { activeController.dismissError() }
+    func returnToStudy() { activeController.returnToStudy() }
+    func resetBrowserState(clearWebsiteData: Bool) {
+        tabControllers.values.forEach { $0.resetBrowserState(clearWebsiteData: clearWebsiteData) }
+    }
+    func isActiveDomainRule(_ entry: AllowedWebsiteEntry) -> Bool {
+        activeController.isActiveDomainRule(entry)
+    }
+    func evaluateNavigationAction(
+        url: URL?,
+        isForMainFrame: Bool,
+        isNewWindowRequest: Bool
+    ) -> BrowserNavigationDecision {
+        activeController.evaluateNavigationAction(
+            url: url,
+            isForMainFrame: isForMainFrame,
+            isNewWindowRequest: isNewWindowRequest
+        )
+    }
+    func handleProvisionalNavigationStarted(_ navigation: WKNavigation?, url: URL?) {
+        activeController.handleProvisionalNavigationStarted(navigation, url: url)
+    }
+    func handleNavigationCommitted(_ navigation: WKNavigation?, url: URL?) {
+        activeController.handleNavigationCommitted(navigation, url: url)
+    }
+    func handleNavigationFinished(_ navigation: WKNavigation?, url: URL?) {
+        activeController.handleNavigationFinished(navigation, url: url)
+    }
+    func handleNavigationError(
+        _ error: Error,
+        navigation: WKNavigation?,
+        failingURL: URL?,
+        isProvisional: Bool
+    ) {
+        activeController.handleNavigationError(
+            error,
+            navigation: navigation,
+            failingURL: failingURL,
+            isProvisional: isProvisional
+        )
+    }
+    func handleHTMLFullscreenStateChange(_ fullscreenState: WKWebView.FullscreenState) {
+        activeController.handleHTMLFullscreenStateChange(fullscreenState)
+    }
+    func validate(
+        url: URL?,
+        isMainFrame: Bool,
+        isNewWindowRequest: Bool = false
+    ) -> BrowserNavigationDecision {
+        activeController.validate(
+            url: url,
+            isMainFrame: isMainFrame,
+            isNewWindowRequest: isNewWindowRequest
+        )
+    }
+
+    func configureIdle(
+        allowedWebsites: [AllowedWebsiteEntry],
+        browserSettings: BrowserSettings,
+        previewAllowlistEnabled: Bool,
+        scopeName: String
+    ) {
+        guard sessionSnapshot == nil else { return }
+        self.allowedWebsites = allowedWebsites
+        self.browserSettings = browserSettings
+        isEnforcingAllowlist = previewAllowlistEnabled
+        activeScopeName = previewAllowlistEnabled ? scopeName : "Open Browser"
+        tabControllers.values.forEach {
+            $0.configureIdle(
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings,
+                previewAllowlistEnabled: previewAllowlistEnabled,
+                scopeName: scopeName
+            )
+        }
+    }
+
+    func applySessionSnapshot(_ snapshot: EnvironmentSnapshot) {
+        sessionSnapshot = snapshot
+        allowedWebsites = snapshot.allowedWebsites
+        browserSettings = snapshot.browserSettings
+        isEnforcingAllowlist = snapshot.restrictionPolicy.enforceBrowserAllowlist
+        activeScopeName = snapshot.environmentName
+        tabControllers.values.forEach { $0.applySessionSnapshot(snapshot) }
+    }
+
+    func endSession() {
+        tabControllers.values.forEach { $0.endSession() }
+        sessionSnapshot = nil
+        isEnforcingAllowlist = false
+        activeScopeName = "Open Browser"
+    }
+
+    func dispose() {
+        tabControllers.values.forEach { $0.dispose() }
+    }
+
+    private func makeTabController() -> BrowserTabController {
+        let controller = BrowserTabController(webViewFactory: webViewFactory)
+        if let sessionSnapshot {
+            controller.applySessionSnapshot(sessionSnapshot)
+        } else {
+            controller.configureIdle(
+                allowedWebsites: allowedWebsites,
+                browserSettings: browserSettings,
+                previewAllowlistEnabled: isEnforcingAllowlist,
+                scopeName: activeScopeName
+            )
+        }
+        return controller
+    }
+
+    private static func logRejectedAttachment() {
+        Logger(subsystem: "com.studylock.app", category: "BrowserController")
+            .error("Rejected attachment of a WebKit view not owned by BrowserController.")
     }
 }

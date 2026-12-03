@@ -3,9 +3,9 @@ import WebKit
 
 @MainActor
 final class BrowserWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-    private weak var controller: BrowserController?
+    private weak var controller: BrowserTabController?
 
-    init(controller: BrowserController) {
+    init(controller: BrowserTabController) {
         self.controller = controller
     }
 

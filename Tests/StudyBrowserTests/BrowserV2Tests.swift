@@ -155,8 +155,85 @@ final class BrowserV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testTabsRetainSeparateWebViewsAndNavigationStateWhenSwitchedOrClosed() throws {
+        let controller = makeController()
+        let firstTabID = controller.activeTabID
+        let firstWebView = try XCTUnwrap(controller.createWebView() as? RecordingBrowserWebView)
+        let firstURL = try XCTUnwrap(URL(string: "https://github.com"))
+
+        controller.navigate(to: firstURL)
+        controller.handleNavigationCommitted(nil, url: firstURL)
+        controller.handleNavigationFinished(nil, url: firstURL)
+
+        controller.newTab()
+        let secondTabID = controller.activeTabID
+        let secondWebView = try XCTUnwrap(controller.createWebView() as? RecordingBrowserWebView)
+        let secondURL = try XCTUnwrap(URL(string: "https://developer.apple.com"))
+        XCTAssertFalse(firstWebView === secondWebView)
+
+        controller.navigate(to: secondURL)
+        controller.selectTab(firstTabID)
+        XCTAssertEqual(controller.currentURL, firstURL)
+        XCTAssertTrue(controller.createWebView() === firstWebView)
+        XCTAssertEqual(firstWebView.requestedURLs, [firstURL])
+
+        controller.selectTab(secondTabID)
+        controller.closeTab(firstTabID)
+        XCTAssertEqual(controller.activeTabID, secondTabID)
+        XCTAssertEqual(controller.currentURL, secondURL)
+        XCTAssertTrue(controller.createWebView() === secondWebView)
+        XCTAssertEqual(secondWebView.requestedURLs, [secondURL])
+
+        controller.closeActiveTab()
+        XCTAssertEqual(controller.tabs.count, 1)
+        XCTAssertNotEqual(controller.activeTabID, secondTabID)
+        XCTAssertNil(controller.currentURL)
+    }
+
+    @MainActor
+    func testNewTabsInheritAndEnforceTheActiveSessionSnapshot() throws {
+        let controller = makeController()
+        let firstTabID = controller.activeTabID
+        let snapshot = EnvironmentSnapshot(
+            environmentName: "GitHub Study",
+            allowedApplications: [],
+            allowedWebsites: [AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains)],
+            restrictionPolicy: .browserFocusedStudy,
+            browserSettings: BrowserSettings(),
+            capabilitiesAtCapture: []
+        )
+
+        controller.applySessionSnapshot(snapshot)
+        controller.newTab()
+        let secondTabID = controller.activeTabID
+        controller.navigate(to: try XCTUnwrap(URL(string: "https://google.com")))
+        XCTAssertNotNil(controller.blockedState)
+
+        controller.configureIdle(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(),
+            previewAllowlistEnabled: false,
+            scopeName: "Open Browser"
+        )
+        controller.selectTab(firstTabID)
+        XCTAssertTrue(controller.isSessionSnapshotLocked)
+        XCTAssertTrue(controller.isEnforcingAllowlist)
+        XCTAssertEqual(controller.sessionSnapshot, snapshot)
+
+        controller.selectTab(secondTabID)
+        let redirectDecision = controller.evaluateNavigationAction(
+            url: URL(string: "https://google.com/redirect"),
+            isForMainFrame: true,
+            isNewWindowRequest: false
+        )
+        XCTAssertFalse(redirectDecision.isAllowed)
+        XCTAssertNotNil(controller.blockedState)
+    }
+
+    @MainActor
     func testIdlePreviewAllowlistIsOptionalAndReversible() throws {
         let controller = makeController()
+        let firstTabID = controller.activeTabID
         let allowedWebsites = [AllowedWebsiteEntry(domain: "github.com")]
         let deniedURL = try XCTUnwrap(URL(string: "https://google.com"))
 
@@ -166,6 +243,12 @@ final class BrowserV2Tests: XCTestCase {
             previewAllowlistEnabled: false,
             scopeName: "GitHub Preview"
         )
+        controller.newTab()
+        let secondTabID = controller.activeTabID
+        controller.navigate(to: deniedURL)
+        XCTAssertNil(controller.blockedState)
+
+        controller.selectTab(firstTabID)
         controller.navigate(to: deniedURL)
         XCTAssertNil(controller.blockedState)
 
@@ -178,12 +261,20 @@ final class BrowserV2Tests: XCTestCase {
         controller.navigate(to: deniedURL)
         XCTAssertNotNil(controller.blockedState)
 
+        controller.selectTab(secondTabID)
+        controller.navigate(to: deniedURL)
+        XCTAssertNotNil(controller.blockedState)
+
         controller.configureIdle(
             allowedWebsites: allowedWebsites,
             browserSettings: BrowserSettings(),
             previewAllowlistEnabled: false,
             scopeName: "GitHub Preview"
         )
+        controller.navigate(to: deniedURL)
+        XCTAssertNil(controller.blockedState)
+
+        controller.selectTab(firstTabID)
         controller.navigate(to: deniedURL)
         XCTAssertNil(controller.blockedState)
     }

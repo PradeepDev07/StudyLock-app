@@ -27,8 +27,12 @@
 
 ## 3. Controlled Study Browser (`WKWebView`, Phase 3D)
 - [ ] Open **Study Browser** and load a permitted website (e.g. `https://github.com`).
+- [ ] Open several tabs with `+` / `Cmd+T`, navigate each to a different website, and switch between them; verify each retains its own URL, page, title, and Back/Forward history without reloading.
+- [ ] Close an inactive tab and then the active tab; verify the previous tab becomes active. Close the last tab and verify a fresh empty tab remains.
+- [ ] Verify `Cmd+L` focuses the address bar, the active tab URL can be edited, bare domains submit, and a new tab focuses the address bar; verify `Cmd+W`, `Cmd+R`, `Cmd+[`, `Cmd+]`, and `Cmd+Option+Left/Right` act on the browser tabs.
 - [ ] Verify Back, Forward, Reload, Stop, and loading progress bar work smoothly.
 - [ ] Attempt to navigate to a disallowed domain (e.g. `https://youtube.com`), lookalike (`https://evilgithub.com`), IP URL (`http://127.0.0.1`), and `javascript:alert(1)`; verify the Blocked Navigation screen appears without crashing and **Return to Study** works.
+- [ ] With Preview Allowlist enabled and during an active study session, repeat disallowed navigation in a second tab (including a redirect and popup link); verify every tab still enforces the preview policy or immutable session snapshot.
 - [ ] Click a `target="_blank"` link on an allowed page and confirm it does not spawn an uncontrolled external popup window.
 
 ## 4. Authorization, Policies & Restriction Activation (Phase 4)
@@ -75,6 +79,7 @@
 
 ## 8. UI Refinement — Responsive Layout & Immersive Browser
 - [ ] Resize the StudyLock window repeatedly between minimum (`760×540`), medium, large, and native macOS fullscreen sizes.
+- [ ] At narrow, medium, and wide sizes, verify the sidebar header and bottom status stay fixed while navigation scrolls independently; confirm browser tab labels can truncate and the `+` action and address bar remain usable.
 - [ ] Visit every sidebar navigation destination (`Dashboard`, `New Session`, `Environments`, `Presets`, `Study Browser`, `History`, `Settings`, `Active Session`) and confirm consistent leading title alignment and uninterrupted sidebar presence.
 - [ ] Toggle sidebar collapse and expansion manually (`Ctrl+Cmd+S` / sidebar button) and verify detail content smoothly reclaims space.
 - [ ] Inspect Dashboard Statistics cards, Restriction Status card, Study Environment cards, and Saved Presets cards at narrow and wide widths for equal row heights, clean badge wrapping, zero horizontal overflow, and reachable action buttons.
