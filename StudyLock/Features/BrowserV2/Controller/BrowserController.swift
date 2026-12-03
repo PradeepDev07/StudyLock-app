@@ -22,7 +22,12 @@ final class BrowserController {
     private var webViewCoordinator: BrowserWebViewCoordinator?
     private var observations: [NSKeyValueObservation] = []
     private var activeNavigationID: ObjectIdentifier?
-    private(set) var isWebViewAttached = false
+    @ObservationIgnored
+    private weak var attachedWebView: WKWebView?
+
+    var isWebViewAttached: Bool {
+        attachedWebView === webView
+    }
 
     convenience init() {
         self.init(webViewFactory: Self.makeWebView)
@@ -80,15 +85,18 @@ final class BrowserController {
             Self.logger.error("Rejected attachment of a WebKit view not owned by BrowserController.")
             return
         }
-        candidate.navigationDelegate = coordinator
-        candidate.uiDelegate = coordinator
-        isWebViewAttached = true
-        updateNavigationCapabilities(from: candidate)
+        if candidate.navigationDelegate !== coordinator {
+            candidate.navigationDelegate = coordinator
+        }
+        if candidate.uiDelegate !== coordinator {
+            candidate.uiDelegate = coordinator
+        }
+        attachedWebView = candidate
     }
 
     func detachWebView(_ candidate: WKWebView) {
         guard candidate === webView else { return }
-        isWebViewAttached = false
+        attachedWebView = nil
     }
 
     func navigate(to url: URL) {
@@ -267,7 +275,7 @@ final class BrowserController {
         webView?.uiDelegate = nil
         webView = nil
         webViewCoordinator = nil
-        isWebViewAttached = false
+        attachedWebView = nil
         activeNavigationID = nil
         state.pendingURL = nil
         state.navigationState = state.lastCommittedURL == nil ? .idle : .loaded
@@ -491,9 +499,13 @@ final class BrowserController {
         return ObjectIdentifier(navigation) == activeNavigationID
     }
 
-    private func updateNavigationCapabilities(from webView: WKWebView) {
-        state.canGoBack = webView.canGoBack
-        state.canGoForward = webView.canGoForward
+    private func updateNavigationCapabilities(canGoBack: Bool, canGoForward: Bool) {
+        if state.canGoBack != canGoBack {
+            state.canGoBack = canGoBack
+        }
+        if state.canGoForward != canGoForward {
+            state.canGoForward = canGoForward
+        }
     }
 
     private func revalidateCurrentPage() {
@@ -524,30 +536,42 @@ final class BrowserController {
                 let canGoBack = view.canGoBack
                 let canGoForward = view.canGoForward
                 Task { @MainActor [weak self] in
-                    self?.state.estimatedProgress = progress
-                    self?.state.canGoBack = canGoBack
-                    self?.state.canGoForward = canGoForward
+                    guard let self else { return }
+                    if self.state.estimatedProgress != progress {
+                        self.state.estimatedProgress = progress
+                    }
+                    self.updateNavigationCapabilities(
+                        canGoBack: canGoBack,
+                        canGoForward: canGoForward
+                    )
                 }
             },
             webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in
                 let canGoBack = view.canGoBack
                 let canGoForward = view.canGoForward
                 Task { @MainActor [weak self] in
-                    self?.state.canGoBack = canGoBack
-                    self?.state.canGoForward = canGoForward
+                    self?.updateNavigationCapabilities(
+                        canGoBack: canGoBack,
+                        canGoForward: canGoForward
+                    )
                 }
             },
             webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] view, _ in
                 let canGoForward = view.canGoForward
                 let canGoBack = view.canGoBack
                 Task { @MainActor [weak self] in
-                    self?.state.canGoForward = canGoForward
-                    self?.state.canGoBack = canGoBack
+                    self?.updateNavigationCapabilities(
+                        canGoBack: canGoBack,
+                        canGoForward: canGoForward
+                    )
                 }
             },
             webView.observe(\.title, options: [.new]) { [weak self] view, _ in
                 let title = view.title ?? ""
-                Task { @MainActor [weak self] in self?.state.pageTitle = title }
+                Task { @MainActor [weak self] in
+                    guard let self, self.state.pageTitle != title else { return }
+                    self.state.pageTitle = title
+                }
             },
             webView.observe(\.fullscreenState, options: [.initial, .new]) { [weak self] view, _ in
                 let rawFullscreenState = view.fullscreenState.rawValue

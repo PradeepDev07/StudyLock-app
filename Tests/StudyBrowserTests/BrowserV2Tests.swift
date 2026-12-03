@@ -110,7 +110,9 @@ final class BrowserV2Tests: XCTestCase {
 
         let webView = try XCTUnwrap(controller.createWebView() as? RecordingBrowserWebView)
         controller.attachWebView(webView)
+        XCTAssertTrue(controller.isWebViewAttached)
         controller.detachWebView(webView)
+        XCTAssertFalse(controller.isWebViewAttached)
         controller.attachWebView(webView)
         controller.attachWebView(webView)
 
