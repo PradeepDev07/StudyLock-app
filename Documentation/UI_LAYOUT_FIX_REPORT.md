@@ -18,7 +18,7 @@ Documented in full in [`Documentation/UI_LAYOUT_AUDIT.md`](UI_LAYOUT_AUDIT.md):
 | File | Role |
 |---|---|
 | [`Documentation/UI_LAYOUT_AUDIT.md`](UI_LAYOUT_AUDIT.md) | Pre-implementation root-cause audit |
-| [`StudyLock/Components/ResponsiveLayoutComponents.swift`](../StudyLock/Components/ResponsiveLayoutComponents.swift) | `WrappingFlowLayout`, `StudyLockScrollPage`, `ResponsiveGridMetrics` |
+| [`StudyLock/Components/ResponsiveLayoutComponents.swift`](../StudyLock/Components/ResponsiveLayoutComponents.swift) | `WrappingFlowLayout`, `SectionContentContainer`, `BrowserWorkspaceMetrics`, `ResponsiveGridMetrics` |
 | [`StudyLock/Components/CardContainer.swift`](../StudyLock/Components/CardContainer.swift) | Optional `fillHeight` alignment for uniform grid rows |
 | [`StudyLock/Components/MetricTileView.swift`](../StudyLock/Components/MetricTileView.swift) | Equal-height layout, top icon alignment, 2-line subtitle wrap, VoiceOver combine |
 | [`StudyLock/Components/RestrictionStatusCard.swift`](../StudyLock/Components/RestrictionStatusCard.swift) | `ViewThatFits` header wrapping and multi-line capability labels |

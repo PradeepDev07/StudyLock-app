@@ -62,6 +62,7 @@ final class AppCoordinator {
     var selectedSection: AppNavigationSection = .dashboard
     var sidebarColumnState: SidebarColumnState = .expanded
     private(set) var isBrowserImmersive: Bool = false
+    private(set) var isBrowserWorkspaceFullscreen: Bool = false
     private(set) var isNativeFullscreen: Bool = false
     private(set) var isPreviewAllowlistEnabled: Bool = false
     private var sidebarStateBeforeImmersive: SidebarColumnState?
@@ -370,6 +371,10 @@ final class AppCoordinator {
         } else {
             enterBrowserImmersive()
         }
+    }
+
+    func toggleBrowserWorkspaceFullscreen() {
+        isBrowserWorkspaceFullscreen.toggle()
     }
 
     func setNativeFullscreen(_ active: Bool) {

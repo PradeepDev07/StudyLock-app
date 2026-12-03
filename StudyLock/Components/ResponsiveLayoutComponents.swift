@@ -113,9 +113,8 @@ struct WrappingFlowLayout: Layout {
     }
 }
 
-/// Shared scroll wrapper providing consistent margins and leading title alignment across scrollable views,
-/// while allowing pages like Dashboard to expand across wide windows and readable forms to cap line lengths.
-struct StudyLockScrollPage<Content: View>: View {
+/// Centers section content within a vertically scrolling workspace without stretching its height.
+struct SectionContentContainer<Content: View>: View {
     private let maxContentWidth: CGFloat?
     private let content: Content
 
@@ -125,20 +124,51 @@ struct StudyLockScrollPage<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            Group {
-                if let maxContentWidth {
-                    content
-                        .frame(maxWidth: maxContentWidth, alignment: .leading)
-                } else {
-                    content
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        GeometryReader { geometry in
+            let contentWidth = SectionContentMetrics.contentWidth(
+                availableWidth: geometry.size.width,
+                maxContentWidth: maxContentWidth
+            )
+
+            ScrollView {
+                content
+                    .frame(width: contentWidth, alignment: .leading)
+                    .padding(.vertical, StudyLockSpacing.pagePadding)
+                    .frame(maxWidth: .infinity, alignment: .top)
             }
-            .padding(StudyLockSpacing.pagePadding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(StudyLockTheme.canvasBackground)
         }
         .background(StudyLockTheme.canvasBackground)
+    }
+}
+
+enum SectionContentMetrics {
+    static func contentWidth(availableWidth: CGFloat, maxContentWidth: CGFloat?) -> CGFloat {
+        guard availableWidth.isFinite, availableWidth > 0 else { return 0 }
+        let paddedWidth = max(0, availableWidth - 2 * StudyLockSpacing.pagePadding)
+        let widthLimit = maxContentWidth.flatMap { $0.isFinite ? max(0, $0) : nil } ?? .infinity
+        return min(paddedWidth, widthLimit)
+    }
+}
+
+enum BrowserWorkspaceMetrics {
+    static func normalWorkspaceSize(for availableSize: CGSize) -> CGSize {
+        CGSize(
+            width: workspaceDimension(available: availableSize.width, minimum: 680, maximum: 1_400),
+            height: workspaceDimension(available: availableSize.height, minimum: 520, maximum: 960)
+        )
+    }
+
+    private static func workspaceDimension(
+        available: CGFloat,
+        minimum: CGFloat,
+        maximum: CGFloat
+    ) -> CGFloat {
+        guard available.isFinite, available > 0 else { return 0 }
+        return min(
+            available,
+            max(min(available, minimum), min(available * 0.6, maximum))
+        )
     }
 }
 

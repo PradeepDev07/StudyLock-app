@@ -268,33 +268,33 @@ struct RootContainerView: View {
     private var detailContent: some View {
         switch coordinator.selectedSection {
         case .dashboard:
-            StudyLockScrollPage {
+            SectionContentContainer {
                 DashboardView(coordinator: coordinator)
             }
         case .activeSession:
-            StudyLockScrollPage(maxContentWidth: 1120) {
+            SectionContentContainer(maxContentWidth: 1120) {
                 ActiveSessionContainerView(coordinator: coordinator)
             }
         case .sessionSetup:
-            StudyLockScrollPage(maxContentWidth: 1120) {
+            SectionContentContainer(maxContentWidth: 960) {
                 SessionSetupView(coordinator: coordinator)
             }
         case .environments:
-            StudyLockScrollPage {
+            SectionContentContainer(maxContentWidth: 1_040) {
                 StudyEnvironmentsView(coordinator: coordinator)
             }
         case .presets:
-            StudyLockScrollPage {
+            SectionContentContainer(maxContentWidth: 1_040) {
                 PresetsOverviewView(coordinator: coordinator)
             }
         case .browser:
             StudyBrowserRootView(coordinator: coordinator, browser: coordinator.browserController)
         case .history:
-            StudyLockScrollPage {
+            SectionContentContainer(maxContentWidth: 1_040) {
                 HistoryView()
             }
         case .settings:
-            StudyLockScrollPage(maxContentWidth: 1120) {
+            SectionContentContainer(maxContentWidth: 960) {
                 SettingsView(coordinator: coordinator)
             }
         }

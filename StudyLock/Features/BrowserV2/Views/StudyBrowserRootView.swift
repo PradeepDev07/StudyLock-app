@@ -11,47 +11,54 @@ struct StudyBrowserRootView: View {
     }
 
     var body: some View {
-        VStack(spacing: isImmersive ? 0 : StudyLockSpacing.sm) {
-            if isImmersive {
-                VStack(spacing: 0) {
-                    tabStrip
-                    immersiveToolbar
-                }
-            } else {
-                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                    header
-                    tabStrip
-                    toolbar
-                    if !browser.allowedWebsites.isEmpty {
-                        allowedSites
-                    }
-                    if let message = browser.navigationErrorMessage {
-                        navigationError(message)
-                    }
-                }
-                .padding(.horizontal, StudyLockSpacing.pagePadding)
-                .padding(.top, StudyLockSpacing.lg)
-            }
+        GeometryReader { geometry in
+            let workspaceSize = isImmersive || coordinator.isBrowserWorkspaceFullscreen
+                ? geometry.size
+                : BrowserWorkspaceMetrics.normalWorkspaceSize(for: geometry.size)
 
-            browserContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: isImmersive ? 0 : StudyLockSpacing.cardRadius))
-                .overlay {
-                    if !isImmersive {
-                        RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius)
-                            .stroke(StudyLockTheme.hairlineBorder, lineWidth: 1)
+            VStack(spacing: isImmersive ? 0 : StudyLockSpacing.sm) {
+                if isImmersive {
+                    VStack(spacing: 0) {
+                        tabStrip
+                        immersiveToolbar
                     }
-                }
-                .padding(.horizontal, isImmersive ? 0 : StudyLockSpacing.pagePadding)
-                .layoutPriority(1)
-
-            if !isImmersive {
-                limitationNotice
+                } else {
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
+                        header
+                        tabStrip
+                        toolbar
+                        if !browser.allowedWebsites.isEmpty {
+                            allowedSites
+                        }
+                        if let message = browser.navigationErrorMessage {
+                            navigationError(message)
+                        }
+                    }
                     .padding(.horizontal, StudyLockSpacing.pagePadding)
-                    .padding(.bottom, StudyLockSpacing.sm)
+                    .padding(.top, StudyLockSpacing.lg)
+                }
+
+                browserContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: isImmersive ? 0 : StudyLockSpacing.cardRadius))
+                    .overlay {
+                        if !isImmersive {
+                            RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius)
+                                .stroke(StudyLockTheme.hairlineBorder, lineWidth: 1)
+                        }
+                    }
+                    .padding(.horizontal, isImmersive ? 0 : StudyLockSpacing.pagePadding)
+                    .layoutPriority(1)
+
+                if !isImmersive {
+                    limitationNotice
+                        .padding(.horizontal, StudyLockSpacing.pagePadding)
+                        .padding(.bottom, StudyLockSpacing.sm)
+                }
             }
+            .frame(width: workspaceSize.width, height: workspaceSize.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudyLockTheme.canvasBackground)
         .onExitCommand {
             if addressBarFocused {
@@ -189,14 +196,26 @@ struct StudyBrowserRootView: View {
                 previewButton
             }
             immersiveButton
-            fullscreenButton
+            nativeFullscreenButton
         }
     }
 
     private var toolbar: some View {
         CardContainer(padding: StudyLockSpacing.sm) {
             VStack(spacing: StudyLockSpacing.xs) {
-                navigationControls(minimumAddressWidth: 160)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudyLockSpacing.xs) {
+                        navigationControls(minimumAddressWidth: 160)
+                        workspaceFullscreenButton
+                    }
+                    VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+                        navigationControls(minimumAddressWidth: 140)
+                        HStack {
+                            Spacer(minLength: 0)
+                            workspaceFullscreenButton
+                        }
+                    }
+                }
                 if browser.isLoading {
                     ProgressView(value: max(0.05, browser.estimatedProgress))
                         .progressViewStyle(.linear)
@@ -316,7 +335,8 @@ struct StudyBrowserRootView: View {
                 previewButton
             }
             immersiveButton
-            fullscreenButton
+            workspaceFullscreenButton
+            nativeFullscreenButton
         }
     }
 
@@ -419,7 +439,20 @@ struct StudyBrowserRootView: View {
         .accessibilityLabel(isImmersive ? "Exit browser immersive mode" : "Enter browser immersive mode")
     }
 
-    private var fullscreenButton: some View {
+    private var workspaceFullscreenButton: some View {
+        Button {
+            coordinator.toggleBrowserWorkspaceFullscreen()
+        } label: {
+            Image(systemName: coordinator.isBrowserWorkspaceFullscreen
+                  ? "arrow.down.right.and.arrow.up.left"
+                  : "arrow.up.left.and.arrow.down.right")
+        }
+        .buttonStyle(BrandIconButtonStyle(isSelected: coordinator.isBrowserWorkspaceFullscreen))
+        .help(coordinator.isBrowserWorkspaceFullscreen ? "Exit browser fullscreen" : "Expand browser workspace")
+        .accessibilityLabel(coordinator.isBrowserWorkspaceFullscreen ? "Exit browser fullscreen" : "Enter browser fullscreen")
+    }
+
+    private var nativeFullscreenButton: some View {
         Button {
             coordinator.toggleNativeWindowFullscreen()
         } label: {

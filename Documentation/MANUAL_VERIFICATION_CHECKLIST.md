@@ -79,14 +79,17 @@
 - [ ] Perform an **Upgrade Install** over an existing Phase 5 data directory (keeping Study Environments, Session History, `security_audit.json`, and Keychain `com.studylock.app.security` entries), and verify post-upgrade launch preserves data cleanly (noting any one-time Keychain ACL prompt on ad-hoc CDHash change).
 - [ ] Perform an **Uninstall Dry Run** following [UNINSTALLATION.md](UNINSTALLATION.md) (verify Watchdog LaunchAgent is removed cleanly and Step 2 leaves data while Step 3 removes Application Support + Keychain entries cleanly).
 
-## 8. UI Refinement — Responsive Layout & Immersive Browser
+## 8. UI Refinement — Responsive Layout & Separate Browser Modes
 - [ ] Resize the StudyLock window repeatedly between minimum (`760×540`), medium, large, and native macOS fullscreen sizes.
 - [ ] At narrow, medium, and wide sizes, verify the sidebar header and bottom status stay fixed while navigation scrolls independently; confirm browser tab labels can truncate and the `+` action and address bar remain usable.
 - [ ] Visit every sidebar navigation destination (`Dashboard`, `New Session`, `Environments`, `Presets`, `Study Browser`, `History`, `Settings`, `Active Session`) and confirm consistent leading title alignment and uninterrupted sidebar presence.
+- [ ] Verify New Session, Settings, Environments, Presets, and History use centered, width-constrained content with no horizontal clipping at narrow window sizes.
 - [ ] Toggle sidebar collapse and expansion manually (`Ctrl+Cmd+S` / sidebar button) and verify detail content smoothly reclaims space.
 - [ ] Inspect Dashboard Statistics cards, Restriction Status card, Study Environment cards, and Saved Presets cards at narrow and wide widths for equal row heights, clean badge wrapping, zero horizontal overflow, and reachable action buttons.
-- [ ] Open **Study Browser** and resize the window; confirm `WKWebView` fills available width and height without dead margin space.
-- [ ] Click **Immersive Fullscreen** in Study Browser; confirm sidebar hides, toolbar remains accessible, `WKWebView` expands across the full window, and current page + navigation history + allowlist stay intact without reloading.
+- [ ] Open **Study Browser** and resize the window; confirm its normal workspace is centered at approximately 60% of the available content area on wide windows and expands on smaller windows.
+- [ ] Click **Browser Fullscreen**; confirm the workspace fills the StudyLock content area while the sidebar, tabs, and navigation toolbar remain visible, then exit and confirm normal workspace sizing returns without losing page or history state.
+- [ ] Enter and exit **native macOS fullscreen** separately; confirm the sidebar remains visible and the browser adjusts to the available content dimensions.
+- [ ] Click **Browser Immersive**; confirm this separate mode retains its existing sidebar behavior, toolbar accessibility, page state, and allowlist enforcement.
 - [ ] Navigate between permitted sites inside immersive mode and attempt a blocked site (e.g. `https://youtube.com`); confirm blocked overlay remains enforced.
 - [ ] Test `Cmd+L` focuses the address bar, `Escape` exits immersive mode restoring the prior sidebar state, and `Cmd+Ctrl+F` toggles native macOS window fullscreen cleanly without conflict.
 - [ ] Play HTML5 `<video>` media and trigger HTML fullscreen; verify entering/exiting HTML fullscreen preserves navigation state and allowlist enforcement (`Escape` exits video fullscreen before exiting StudyLock immersive mode).
@@ -158,6 +161,7 @@
 **Environment:** Linux x86_64 workspace; not a macOS host.
 
 - [x] Source review confirmed the sidebar uses an independently scrolling navigation list between a fixed header and footer. No physical screenshot files were available in the workspace for comparison.
+
 - [x] `git diff --check` passed.
 - [ ] macOS XCTest suite: **not run** (`xcodebuild` unavailable on this host).
 - [ ] Debug build: **not run** (`xcodebuild` unavailable on this host).
@@ -172,3 +176,14 @@ Do not treat unchecked UI or build items above as passed. Complete them on a phy
 ## Verification Scope Separation
 - **Automated CI Verification:** `xcodegen generate`, Swift 6 strict concurrency compilation, unit tests using `InMemoryKeychainStore`, `MockLaunchctlController`, `MockClockSource`, `MockWorkspaceController`, plus real `WKWebView` / `/System/Applications` / `NSWorkspace.runningApplications` checks.
 - **Not Verified by CI (Manual Mac Only):** Live Legacy Keychain ACL dialogs across ad-hoc rebuilds, live `launchctl` `PathState` relaunch on `kill -9`, live `NSOpenPanel`, physical MacBook Air M1 sleep/wake, and live external browser termination.
+
+## 14. Browser Workspace & Constrained Section Layout
+- [ ] On a physical Mac, open StudyLock normally and verify the Study Browser workspace uses approximately 60% of the content area (after the sidebar and window chrome), with tabs and browser controls visible.
+- [ ] Use **Browser Fullscreen** and verify it fills only the StudyLock content area; the application sidebar, browser tabs, and navigation toolbar remain visible.
+- [ ] Exit Browser Fullscreen and verify normal workspace sizing returns with the current URL, all tabs, WebView instances, and navigation histories intact.
+- [ ] Enter native macOS fullscreen separately; verify the app shell adapts and Browser Fullscreen state does not toggle.
+- [ ] Resize to medium and narrow windows; verify the browser, address bar, tab overflow, New Session form, and Settings remain usable without clipped controls.
+- [ ] Verify Environments, Presets, and History are centered and constrained, while Dashboard retains its dashboard-specific layout.
+- [ ] Start an active session, repeat Browser Fullscreen transitions, and verify every tab continues to enforce the active session snapshot and Preview Allowlist cannot override it.
+
+**Physical Mac verification status:** Pending; this checklist has not been executed on physical macOS hardware.

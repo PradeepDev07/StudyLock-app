@@ -137,6 +137,30 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(browser.addressBarText, allowedURL.absoluteString)
         XCTAssertNil(browser.blockedState)
 
+        let originalTabID = browser.activeTabID
+        browser.newTab()
+        browser.selectTab(originalTabID)
+        let tabsBeforeFullscreen = browser.tabs
+        let activeTabIDBeforeFullscreen = browser.activeTabID
+
+        coordinator.toggleBrowserWorkspaceFullscreen()
+        XCTAssertTrue(coordinator.isBrowserWorkspaceFullscreen)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertFalse(coordinator.isNativeFullscreen)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertTrue(browser.createWebView() === firstView)
+        XCTAssertEqual(browser.currentURL, allowedURL)
+        XCTAssertTrue(browser.isEnforcingAllowlist)
+        XCTAssertEqual(browser.tabs, tabsBeforeFullscreen)
+        XCTAssertEqual(browser.activeTabID, activeTabIDBeforeFullscreen)
+
+        coordinator.toggleBrowserWorkspaceFullscreen()
+        XCTAssertFalse(coordinator.isBrowserWorkspaceFullscreen)
+        XCTAssertTrue(browser.createWebView() === firstView)
+        XCTAssertEqual(browser.currentURL, allowedURL)
+        XCTAssertEqual(browser.tabs, tabsBeforeFullscreen)
+        XCTAssertEqual(browser.activeTabID, activeTabIDBeforeFullscreen)
+
         // Enter & exit immersive mode -> URL, instance, and allowlist stay intact
         coordinator.toggleBrowserImmersive()
         XCTAssertTrue(coordinator.isBrowserImmersive)
@@ -188,6 +212,40 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1180))
         XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1440))
         XCTAssertFalse(ResponsiveGridMetrics.usesCompactBrowserToolbar(forWidth: 1728))
+    }
+
+    func testNormalBrowserWorkspaceTargetsSixtyPercentAndAdaptsToNarrowContent() {
+        XCTAssertEqual(
+            BrowserWorkspaceMetrics.normalWorkspaceSize(for: CGSize(width: 1_200, height: 900)),
+            CGSize(width: 720, height: 540)
+        )
+        XCTAssertEqual(
+            BrowserWorkspaceMetrics.normalWorkspaceSize(for: CGSize(width: 800, height: 600)),
+            CGSize(width: 680, height: 520)
+        )
+        XCTAssertEqual(
+            BrowserWorkspaceMetrics.normalWorkspaceSize(for: CGSize(width: 520, height: 400)),
+            CGSize(width: 520, height: 400)
+        )
+    }
+
+    func testSectionContentWidthUsesMaximumAndNarrowAvailableWidth() {
+        XCTAssertEqual(
+            SectionContentMetrics.contentWidth(availableWidth: 1_500, maxContentWidth: 960),
+            960
+        )
+        XCTAssertEqual(
+            SectionContentMetrics.contentWidth(availableWidth: 760, maxContentWidth: 960),
+            712
+        )
+        XCTAssertEqual(
+            SectionContentMetrics.contentWidth(availableWidth: 400, maxContentWidth: nil),
+            352
+        )
+        XCTAssertEqual(
+            SectionContentMetrics.contentWidth(availableWidth: 40, maxContentWidth: 960),
+            0
+        )
     }
 
     func testWrappingFlowGeometryHandlesEmptyOversizedAndWrappedRows() {
@@ -265,6 +323,14 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(coordinator.selectedSection, .browser)
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
         XCTAssertTrue(coordinator.browserController.createWebView() === webView)
+
+        coordinator.toggleBrowserWorkspaceFullscreen()
+        XCTAssertTrue(coordinator.isBrowserWorkspaceFullscreen)
+        XCTAssertTrue(coordinator.isNativeFullscreen)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        coordinator.toggleBrowserWorkspaceFullscreen()
+        XCTAssertFalse(coordinator.isBrowserWorkspaceFullscreen)
 
         // Enter Mode A (Browser Immersive) while inside Native Fullscreen
         coordinator.enterBrowserImmersive()
