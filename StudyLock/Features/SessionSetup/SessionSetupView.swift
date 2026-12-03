@@ -163,7 +163,7 @@ struct SessionSetupView: View {
     private var setupHeaderActions: some View {
         WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
             Button("Manage Environments") {
-                coordinator.selectedSection = .environments
+                coordinator.navigate(to: .environments)
             }
             .buttonStyle(SecondaryActionButtonStyle())
 

@@ -135,7 +135,7 @@ enum SeedDataProvider {
                 summary: "Developer tools and official technical documentation.",
                 allowedApplications: [xcode, vsCode, terminal, notes],
                 allowedWebsites: [
-                    AllowedWebsiteEntry(domain: "developer.apple.com", subdomainPolicy: .exactOnly),
+                    AllowedWebsiteEntry(domain: "developer.apple.com", subdomainPolicy: .includeSubdomains),
                     AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains),
                     AllowedWebsiteEntry(domain: "stackoverflow.com", subdomainPolicy: .includeSubdomains),
                     AllowedWebsiteEntry(domain: "developer.mozilla.org", subdomainPolicy: .exactOnly)

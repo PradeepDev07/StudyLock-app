@@ -317,4 +317,38 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
             .collapsed
         )
     }
+
+    @MainActor
+    func testAtomicNavigationAcrossAllDestinationsPreservesSidebarAndPreviewState() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockNavAll-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let coordinator = try makeCoordinator(tempDir: tempDir)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertFalse(coordinator.isPreviewAllowlistEnabled)
+
+        for section in AppNavigationSection.allCases {
+            if section == .activeSession {
+                // Without an active session, navigating to .activeSession selects it directly without mutating sidebar state
+                coordinator.navigate(to: section)
+                XCTAssertEqual(coordinator.selectedSection, .activeSession)
+                XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+                continue
+            }
+
+            coordinator.navigate(to: section)
+            XCTAssertEqual(coordinator.selectedSection, section)
+            XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+            XCTAssertFalse(coordinator.isBrowserImmersive)
+        }
+
+        // Entering browser via openStudyBrowser never auto-collapses sidebar and defaults to Open Browser while idle
+        coordinator.navigate(to: .dashboard)
+        coordinator.openStudyBrowser()
+        XCTAssertEqual(coordinator.selectedSection, .browser)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertFalse(coordinator.browserViewModel.isEnforcingAllowlist)
+    }
 }

@@ -35,6 +35,7 @@ final class StudyBrowserViewModel {
     var addressBarText: String = ""
     private(set) var currentURL: URL?
     private(set) var pendingURL: URL?
+    private(set) var lastCommittedURL: URL?
     private(set) var lastFailedURL: URL?
     private(set) var pageTitle: String = ""
     private(set) var isLoading: Bool = false
@@ -57,6 +58,7 @@ final class StudyBrowserViewModel {
     private var delegateBridge: WebViewDelegateBridge?
     private var kvoObservations: [NSKeyValueObservation] = []
     private var activeMainNavigationID: ObjectIdentifier?
+    private var lastRedirectBlockSourceURL: URL?
 
     init() {
         self.delegateBridge = WebViewDelegateBridge(owner: self)
@@ -101,9 +103,9 @@ final class StudyBrowserViewModel {
         self.activeScopeName = scopeName
         self.isSessionSnapshotLocked = isSessionSnapshotLocked
 
-        if isEnforcingAllowlist, let currentURL {
+        if isEnforcingAllowlist, let activeURL = currentURL ?? lastCommittedURL {
             let decision = StudyBrowserNavigationPolicy.evaluate(
-                url: currentURL,
+                url: activeURL,
                 isForMainFrame: true,
                 isEnforcingAllowlist: true,
                 allowedWebsites: allowedWebsites,
@@ -112,12 +114,23 @@ final class StudyBrowserViewModel {
             if case let .block(reason, blockedString, _) = decision {
                 webView?.stopLoading()
                 self.currentURL = nil
+                self.pendingURL = nil
                 blockedState = BlockedNavigationState(
                     blockedURLString: blockedString,
                     reason: reason,
                     environmentName: scopeName,
                     timestamp: Date()
                 )
+            }
+        } else if !isEnforcingAllowlist {
+            lastRedirectBlockSourceURL = nil
+            if let blockedState {
+                switch blockedState.reason {
+                case .hostNotAllowlisted, .emptyAllowlist:
+                    self.blockedState = nil
+                case .unsupportedScheme, .ipAddressBlocked, .invalidURL:
+                    break
+                }
             }
         }
     }
@@ -160,8 +173,9 @@ final class StudyBrowserViewModel {
         load(url: url)
     }
 
-    func openHomepageOrFirstAllowedSite() {
-        if let homepage = browserSettings.validatedHomepageURL {
+    func openHomepageOrFirstAllowedSite(onlyIfHomepageConfigured: Bool = false) {
+        if let homepage = browserSettings.validatedHomepageURL,
+           homepage != lastRedirectBlockSourceURL {
             let decision = StudyBrowserNavigationPolicy.evaluate(
                 url: homepage,
                 isForMainFrame: true,
@@ -174,6 +188,7 @@ final class StudyBrowserViewModel {
                 return
             }
         }
+        guard !onlyIfHomepageConfigured else { return }
         if let first = allowedWebsites.first {
             openAllowedWebsite(first)
         } else {
@@ -184,6 +199,9 @@ final class StudyBrowserViewModel {
     func load(url: URL) {
         navigationErrorMessage = nil
         lastFailedURL = nil
+        if url != lastRedirectBlockSourceURL {
+            lastRedirectBlockSourceURL = nil
+        }
         let decision = StudyBrowserNavigationPolicy.evaluate(
             url: url,
             isForMainFrame: true,
@@ -266,50 +284,101 @@ final class StudyBrowserViewModel {
     }
 
     func returnToStudy() {
-        blockedState = nil
         navigationErrorMessage = nil
         lastFailedURL = nil
         pendingURL = nil
         activeMainNavigationID = nil
-        if let currentURL {
-            let decision = StudyBrowserNavigationPolicy.evaluate(
-                url: currentURL,
-                isForMainFrame: true,
-                isEnforcingAllowlist: isEnforcingAllowlist,
-                allowedWebsites: allowedWebsites,
-                browserSettings: browserSettings
-            )
-            if decision.isAllowed {
-                addressBarText = currentURL.absoluteString
-                return
-            }
+
+        // 1. If a safe, non-looping page is already committed or currently safe, return cleanly to it without reloading.
+        let committedCandidate = lastCommittedURL ?? webView?.url ?? currentURL
+        if let committedCandidate,
+           committedCandidate != lastRedirectBlockSourceURL,
+           StudyBrowserNavigationPolicy.evaluate(
+               url: committedCandidate,
+               isForMainFrame: true,
+               isEnforcingAllowlist: isEnforcingAllowlist,
+               allowedWebsites: allowedWebsites,
+               browserSettings: browserSettings
+           ).isAllowed {
+            blockedState = nil
+            currentURL = committedCandidate
+            addressBarText = committedCandidate.absoluteString
+            return
         }
-        if let homepage = browserSettings.validatedHomepageURL {
-            let decision = StudyBrowserNavigationPolicy.evaluate(
-                url: homepage,
-                isForMainFrame: true,
-                isEnforcingAllowlist: isEnforcingAllowlist,
-                allowedWebsites: allowedWebsites,
-                browserSettings: browserSettings
-            )
-            if decision.isAllowed {
-                load(url: homepage)
-                return
-            }
+
+        // 2. Try navigating back only if the previous history item passes active policy and won't loop.
+        if canGoBack,
+           let backURL = webView?.backForwardList.backItem?.url,
+           backURL != lastRedirectBlockSourceURL,
+           StudyBrowserNavigationPolicy.evaluate(
+               url: backURL,
+               isForMainFrame: true,
+               isEnforcingAllowlist: isEnforcingAllowlist,
+               allowedWebsites: allowedWebsites,
+               browserSettings: browserSettings
+           ).isAllowed {
+            blockedState = nil
+            goBack()
+            return
         }
-        if let first = allowedWebsites.first {
-            openAllowedWebsite(first)
-        } else {
+
+        // 3. In Idle Open Browser mode (no allowlist enforced), recover cleanly to neutral browser state.
+        if !isEnforcingAllowlist {
+            blockedState = nil
             currentURL = nil
             addressBarText = ""
+            return
         }
+
+        // 4. Load configured homepage only when permitted and not the redirect source that caused the block.
+        if let homepage = browserSettings.validatedHomepageURL,
+           homepage != lastRedirectBlockSourceURL,
+           homepage.absoluteString != blockedState?.blockedURLString,
+           StudyBrowserNavigationPolicy.evaluate(
+               url: homepage,
+               isForMainFrame: true,
+               isEnforcingAllowlist: isEnforcingAllowlist,
+               allowedWebsites: allowedWebsites,
+               browserSettings: browserSettings
+           ).isAllowed {
+            blockedState = nil
+            load(url: homepage)
+            return
+        }
+
+        // 5. Try the first safe allowed website that differs from any failed redirect source.
+        for rule in allowedWebsites {
+            let domain = rule.domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !domain.isEmpty,
+                  let siteURL = URL(string: "https://\(domain)"),
+                  siteURL != lastRedirectBlockSourceURL,
+                  StudyBrowserNavigationPolicy.evaluate(
+                      url: siteURL,
+                      isForMainFrame: true,
+                      isEnforcingAllowlist: isEnforcingAllowlist,
+                      allowedWebsites: allowedWebsites,
+                      browserSettings: browserSettings
+                  ).isAllowed else {
+                continue
+            }
+            blockedState = nil
+            load(url: siteURL)
+            return
+        }
+
+        // 6. No safe destination exists (e.g., empty allowlist or disallowed homepage): reset to neutral empty study state.
+        blockedState = nil
+        currentURL = nil
+        addressBarText = ""
     }
 
     func resetBrowserState(clearWebsiteData: Bool) {
         webView?.stopLoading()
         activeMainNavigationID = nil
         pendingURL = nil
+        lastCommittedURL = nil
         lastFailedURL = nil
+        lastRedirectBlockSourceURL = nil
         blockedState = nil
         navigationErrorMessage = nil
         blockedSubframeCount = 0
@@ -346,6 +415,11 @@ final class StudyBrowserViewModel {
             }
         case let .block(reason, blockedString, mainFrame):
             if mainFrame {
+                if let pendingURL, pendingURL.absoluteString != blockedString {
+                    lastRedirectBlockSourceURL = pendingURL
+                    self.pendingURL = nil
+                    currentURL = lastCommittedURL
+                }
                 blockedState = BlockedNavigationState(
                     blockedURLString: blockedString,
                     reason: reason,
@@ -381,10 +455,14 @@ final class StudyBrowserViewModel {
         }
         if let url {
             currentURL = url
+            lastCommittedURL = url
             addressBarText = url.absoluteString
+        } else if let currentURL {
+            lastCommittedURL = currentURL
         }
         pendingURL = nil
         lastFailedURL = nil
+        lastRedirectBlockSourceURL = nil
         blockedState = nil
         navigationErrorMessage = nil
     }
@@ -396,10 +474,14 @@ final class StudyBrowserViewModel {
         activeMainNavigationID = nil
         pendingURL = nil
         lastFailedURL = nil
+        lastRedirectBlockSourceURL = nil
         isLoading = false
         if let url {
             currentURL = url
+            lastCommittedURL = url
             addressBarText = url.absoluteString
+        } else if let currentURL {
+            lastCommittedURL = currentURL
         }
         navigationErrorMessage = nil
     }

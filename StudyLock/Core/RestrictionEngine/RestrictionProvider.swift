@@ -376,8 +376,8 @@ final class BrowserRestrictionProvider: RestrictionProvider {
         browserViewModel.updateConfiguration(
             allowedWebsites: browserViewModel.allowedWebsites,
             browserSettings: browserViewModel.browserSettings,
-            isEnforcingAllowlist: true,
-            scopeName: "Preview Mode",
+            isEnforcingAllowlist: false,
+            scopeName: "Open Browser",
             isSessionSnapshotLocked: false
         )
         if shouldClearData {

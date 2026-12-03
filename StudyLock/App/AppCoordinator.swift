@@ -63,6 +63,7 @@ final class AppCoordinator {
     var sidebarColumnState: SidebarColumnState = .expanded
     private(set) var isBrowserImmersive: Bool = false
     private(set) var isNativeFullscreen: Bool = false
+    private(set) var isPreviewAllowlistEnabled: Bool = false
     private var sidebarStateBeforeImmersive: SidebarColumnState?
 
     let sessionEngine: SessionEngine
@@ -263,19 +264,43 @@ final class AppCoordinator {
         selectedSection = .sessionSetup
     }
 
-    func handleSectionSelectionChanged(to section: AppNavigationSection) {
+    @MainActor
+    func navigate(to section: AppNavigationSection) {
         if section != .browser && isBrowserImmersive {
             exitBrowserImmersive(restoreSidebar: true)
         }
-        if section == .sessionSetup {
-            if sessionEngine.hasActiveSession {
-                selectedSection = .activeSession
-                return
-            }
+
+        let targetSection: AppNavigationSection = (section == .sessionSetup && sessionEngine.hasActiveSession)
+            ? .activeSession
+            : section
+
+        if targetSection == .sessionSetup {
             sessionEngine.enterConfiguration()
-        } else if section == .browser {
+        } else if targetSection == .browser {
             syncBrowserPreviewIfIdle()
         }
+
+        if selectedSection != targetSection {
+            selectedSection = targetSection
+        }
+    }
+
+    func handleSectionSelectionChanged(to section: AppNavigationSection) {
+        navigate(to: section)
+    }
+
+    func setPreviewAllowlistEnabled(_ enabled: Bool) {
+        guard !isSessionLocked,
+              !browserViewModel.isSessionSnapshotLocked,
+              !restrictionEngine.browserProvider.isActive else {
+            return
+        }
+        guard isPreviewAllowlistEnabled != enabled else {
+            syncBrowserPreviewIfIdle()
+            return
+        }
+        isPreviewAllowlistEnabled = enabled
+        syncBrowserPreviewIfIdle()
     }
 
     func setSidebarColumnState(_ newState: SidebarColumnState) {
@@ -491,33 +516,39 @@ final class AppCoordinator {
         sessionEngine.clearCompletedBanner()
         sessionDraft = SessionConfigurationDraft()
         syncBrowserPreviewIfIdle()
-        selectedSection = goToHistory ? .history : .dashboard
+        navigate(to: goToHistory ? .history : .dashboard)
     }
 
     func openStudyBrowser() {
-        syncBrowserPreviewIfIdle()
-        selectedSection = .browser
-        if browserViewModel.currentURL == nil {
-            browserViewModel.openHomepageOrFirstAllowedSite()
+        navigate(to: .browser)
+        if browserViewModel.currentURL == nil && browserViewModel.isEnforcingAllowlist {
+            browserViewModel.openHomepageOrFirstAllowedSite(onlyIfHomepageConfigured: !isSessionLocked)
         }
     }
 
     func syncBrowserPreviewIfIdle() {
-        guard !sessionEngine.hasActiveSession else { return }
+        guard !sessionEngine.hasActiveSession,
+              !sessionEngine.currentState.isLocked,
+              !restrictionEngine.browserProvider.isActive,
+              !browserViewModel.isSessionSnapshotLocked else {
+            return
+        }
         if let env = activeOrSelectedEnvironment {
+            let effectivePreview = isPreviewAllowlistEnabled && env.restrictionPolicy.enforceBrowserAllowlist
             browserViewModel.updateConfiguration(
                 allowedWebsites: env.allowedWebsites,
                 browserSettings: env.browserSettings,
-                isEnforcingAllowlist: env.restrictionPolicy.enforceBrowserAllowlist,
-                scopeName: "\(env.name) (Preview)",
+                isEnforcingAllowlist: effectivePreview,
+                scopeName: effectivePreview ? "\(env.name) (Preview)" : "Open Browser",
                 isSessionSnapshotLocked: false
             )
         } else {
+            let effectivePreview = isPreviewAllowlistEnabled && sessionDraft.effectiveRestrictionPolicy.enforceBrowserAllowlist
             browserViewModel.updateConfiguration(
                 allowedWebsites: sessionDraft.allowedWebsites,
                 browserSettings: sessionDraft.effectiveBrowserSettings,
-                isEnforcingAllowlist: sessionDraft.effectiveRestrictionPolicy.enforceBrowserAllowlist,
-                scopeName: "Draft Preview",
+                isEnforcingAllowlist: effectivePreview,
+                scopeName: effectivePreview ? "Draft Preview" : "Open Browser",
                 isSessionSnapshotLocked: false
             )
         }

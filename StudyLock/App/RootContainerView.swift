@@ -39,9 +39,6 @@ struct RootContainerView: View {
                 coordinator.themeManager.apply(newAppearance)
             }
         }
-        .onChange(of: coordinator.selectedSection) { _, newValue in
-            coordinator.handleSectionSelectionChanged(to: newValue)
-        }
         .background(
             NativeWindowFullscreenBridge { isFullScreen in
                 coordinator.setNativeFullscreen(isFullScreen)
@@ -193,7 +190,7 @@ struct RootContainerView: View {
                                 section: section,
                                 isSelected: coordinator.selectedSection == section
                             ) {
-                                coordinator.selectedSection = section
+                                coordinator.navigate(to: section)
                             }
                         }
                     }
@@ -210,9 +207,10 @@ struct RootContainerView: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 255)
         } detail: {
             detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(StudyLockTheme.canvasBackground)
         }
+        .navigationSplitViewStyle(.balanced)
     }
 
     private var sidebarStatusFooter: some View {
@@ -330,15 +328,11 @@ private struct SidebarNavigationRow: View {
                             : (isHovered ? StudyLockTheme.cardSurface.opacity(0.65) : .clear)
                     )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
-                    .stroke(
-                        isSelected ? StudyLockTheme.primaryAccent.opacity(0.35) : .clear,
-                        lineWidth: 1
-                    )
-            )
         }
         .buttonStyle(.plain)
+        .transaction { transaction in
+            transaction.animation = nil
+        }
         .onHover { hovering in
             isHovered = hovering
         }

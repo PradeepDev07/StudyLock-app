@@ -54,7 +54,7 @@ struct DashboardView: View {
                     : (coordinator.restrictionEngine.authorizationManager.appGuardAuthorization != .authorized ? "Manage Permissions" : nil),
                 action: coordinator.canRetryRestrictionCleanup
                     ? { coordinator.retryPendingRestrictionCleanup() }
-                    : (coordinator.restrictionEngine.authorizationManager.appGuardAuthorization != .authorized ? { coordinator.selectedSection = .settings } : nil)
+                    : (coordinator.restrictionEngine.authorizationManager.appGuardAuthorization != .authorized ? { coordinator.navigate(to: .settings) } : nil)
             )
 
             environmentsSection
@@ -145,7 +145,7 @@ struct DashboardView: View {
             .buttonStyle(SecondaryActionButtonStyle())
 
             Button {
-                coordinator.selectedSection = .activeSession
+                coordinator.navigate(to: .activeSession)
             } label: {
                 Label("View Session", systemImage: "arrow.right.circle.fill")
             }
@@ -235,7 +235,7 @@ struct DashboardView: View {
                     .foregroundStyle(StudyLockTheme.primaryText)
                 Spacer()
                 Button("Manage Environments") {
-                    coordinator.selectedSection = .environments
+                    coordinator.navigate(to: .environments)
                 }
                 .buttonStyle(.plain)
                 .font(StudyLockTypography.caption)
@@ -319,7 +319,7 @@ struct DashboardView: View {
                     .foregroundStyle(StudyLockTheme.primaryText)
                 Spacer()
                 Button("Manage Presets") {
-                    coordinator.selectedSection = .presets
+                    coordinator.navigate(to: .presets)
                 }
                 .buttonStyle(.plain)
                 .font(StudyLockTypography.caption)
@@ -404,7 +404,7 @@ struct DashboardView: View {
                 Spacer()
                 if !sessions.isEmpty {
                     Button("View All History") {
-                        coordinator.selectedSection = .history
+                        coordinator.navigate(to: .history)
                     }
                     .buttonStyle(.plain)
                     .font(StudyLockTypography.caption)

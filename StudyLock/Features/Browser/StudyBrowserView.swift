@@ -101,7 +101,11 @@ struct StudyBrowserView: View {
             Text("Study Browser")
                 .font(StudyLockTypography.pageTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
-            Text(browser.pageTitle.isEmpty ? "Controlled WKWebView for permitted educational websites." : browser.pageTitle)
+            Text(
+                browser.pageTitle.isEmpty
+                    ? (browser.isEnforcingAllowlist ? "Controlled WKWebView enforcing website allowlist." : "Built-in StudyLock browser (Open Browser mode).")
+                    : browser.pageTitle
+            )
                 .font(StudyLockTypography.caption)
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .lineLimit(1)
@@ -137,6 +141,10 @@ struct StudyBrowserView: View {
 
             scopeBadge
 
+            if !browser.isSessionSnapshotLocked {
+                previewAllowlistButton
+            }
+
             immersiveModeButton(compact: false)
 
             nativeFullscreenButton(compact: true)
@@ -146,8 +154,8 @@ struct StudyBrowserView: View {
     private var scopeBadge: some View {
         StatusBadge(
             title: browser.isEnforcingAllowlist
-                ? (browser.isSessionSnapshotLocked ? "Session Locked: \(browser.activeScopeName)" : "Allowlist Active: \(browser.activeScopeName)")
-                : "Unrestricted Policy",
+                ? "Allowlist Active"
+                : "Open Browser",
             systemImage: browser.isEnforcingAllowlist ? "checkmark.shield.fill" : "globe",
             tone: browser.isEnforcingAllowlist ? .brand : .neutral
         )
@@ -155,10 +163,25 @@ struct StudyBrowserView: View {
 
     private var compactScopeBadge: some View {
         StatusBadge(
-            title: browser.isEnforcingAllowlist ? "Allowlist" : "Open",
+            title: browser.isEnforcingAllowlist ? "Allowlist Active" : "Open Browser",
             systemImage: browser.isEnforcingAllowlist ? "checkmark.shield.fill" : "globe",
             tone: browser.isEnforcingAllowlist ? .brand : .neutral
         )
+    }
+
+    private var previewAllowlistButton: some View {
+        Button {
+            coordinator.setPreviewAllowlistEnabled(!coordinator.isPreviewAllowlistEnabled)
+        } label: {
+            Label(
+                "Preview Allowlist",
+                systemImage: coordinator.isPreviewAllowlistEnabled ? "checkmark.shield.fill" : "shield"
+            )
+        }
+        .buttonStyle(SecondaryActionButtonStyle(isSelected: coordinator.isPreviewAllowlistEnabled))
+        .help("Simulate the selected environment's website allowlist while no session is active")
+        .accessibilityLabel("Preview Allowlist")
+        .accessibilityValue(coordinator.isPreviewAllowlistEnabled ? "On" : "Off")
     }
 
     private func immersiveModeButton(compact: Bool) -> some View {
@@ -229,6 +252,9 @@ struct StudyBrowserView: View {
                 HStack(spacing: StudyLockSpacing.xs) {
                     coreNavigationRow(minimumAddressWidth: 240)
                     compactScopeBadge
+                    if !browser.isSessionSnapshotLocked {
+                        previewAllowlistButton
+                    }
                     if browser.isHTMLFullscreenActive {
                         StatusBadge(title: "HTML Fullscreen", systemImage: "play.rectangle.fill", tone: .brand)
                     }
@@ -240,6 +266,9 @@ struct StudyBrowserView: View {
                     coreNavigationRow(minimumAddressWidth: 140)
                     WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
                         compactScopeBadge
+                        if !browser.isSessionSnapshotLocked {
+                            previewAllowlistButton
+                        }
                         if browser.isHTMLFullscreenActive {
                             StatusBadge(title: "HTML Fullscreen", systemImage: "play.rectangle.fill", tone: .brand)
                         }
@@ -409,20 +438,35 @@ struct StudyBrowserView: View {
     }
 
     private var emptyBrowserOverlay: some View {
-        centeredScrollableOverlay {
+        let configuredHomepage = browser.browserSettings.validatedHomepageURL
+        let hasValidHomepage = configuredHomepage != nil
+        let isHomepageUsable = hasValidHomepage && (
+            !browser.isEnforcingAllowlist
+            || StudyBrowserNavigationPolicy.evaluate(
+                url: configuredHomepage,
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: browser.allowedWebsites,
+                browserSettings: browser.browserSettings
+            ).isAllowed
+        )
+
+        return centeredScrollableOverlay {
             VStack(spacing: StudyLockSpacing.md) {
                 Image(systemName: "globe.badge.chevron.backward")
                     .font(.system(size: 38))
                     .foregroundStyle(StudyLockTheme.primaryAccent)
 
-                Text("Ready for Focused Browsing")
+                Text("Study Browser")
                     .font(StudyLockTypography.sectionTitle)
                     .foregroundStyle(StudyLockTheme.primaryText)
 
                 Text(
-                    browser.allowedWebsites.isEmpty
-                        ? "No websites are configured in '\(browser.activeScopeName)'. All external HTTP/HTTPS navigation is currently blocked."
-                        : "Select one of your \(browser.allowedWebsites.count) allowed websites above or enter an allowed URL in the address bar."
+                    browser.isEnforcingAllowlist
+                        ? (browser.allowedWebsites.isEmpty
+                           ? "No websites are configured in '\(browser.activeScopeName)'. External HTTP/HTTPS navigation is currently blocked."
+                           : "Browse websites directly or use your configured study homepage ('\(browser.activeScopeName)').")
+                        : "Browse websites directly or use your configured study homepage."
                 )
                 .font(StudyLockTypography.body)
                 .foregroundStyle(StudyLockTheme.secondaryText)
@@ -430,9 +474,14 @@ struct StudyBrowserView: View {
                 .frame(maxWidth: 460)
                 .fixedSize(horizontal: false, vertical: true)
 
-                if !browser.allowedWebsites.isEmpty {
+                if isHomepageUsable {
                     Button("Open Study Homepage") {
-                        browser.openHomepageOrFirstAllowedSite()
+                        browser.openHomepageOrFirstAllowedSite(onlyIfHomepageConfigured: true)
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
+                } else {
+                    Button("Enter Website URL") {
+                        isAddressBarFocused = true
                     }
                     .buttonStyle(PrimaryActionButtonStyle())
                 }

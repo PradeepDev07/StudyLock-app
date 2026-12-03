@@ -1,3 +1,4 @@
+import SwiftData
 import WebKit
 import XCTest
 @testable import StudyLock
@@ -283,5 +284,301 @@ final class StudyBrowserTests: XCTestCase {
         XCTAssertNil(vm.pendingURL)
         XCTAssertFalse(vm.isLoading)
         XCTAssertEqual(vm.currentURL, secondURL)
+    }
+
+    @MainActor
+    private func makeCoordinatorStack(tempDir: URL) throws -> (
+        container: ModelContainer,
+        coordinator: AppCoordinator
+    ) {
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let container = try PersistenceContainer.makeContainer(inMemory: true)
+        try SeedDataProvider.seedIfNeeded(in: container.mainContext)
+
+        let keychain = InMemoryKeychainStore()
+        let integrity = SessionIntegrityService(keychain: keychain)
+        let clock = MockClockSource(now: Date(timeIntervalSince1970: 1_700_000_000))
+        let auditLog = SecurityAuditLog(
+            integrityService: integrity,
+            clock: clock,
+            fileURL: tempDir.appendingPathComponent("audit.json")
+        )
+        let browserVM = StudyBrowserViewModel()
+        let restrictionEngine = RestrictionEngine(
+            browserViewModel: browserVM,
+            recoveryStore: RestrictionRecoveryStore(
+                fileURL: tempDir.appendingPathComponent("restriction.json"),
+                integrityService: integrity
+            ),
+            auditLog: auditLog
+        )
+        let engine = SessionEngine(
+            persistenceService: SwiftDataSessionPersistenceService(modelContext: container.mainContext),
+            snapshotStore: ActiveSessionSnapshotStore(
+                fileURL: tempDir.appendingPathComponent("snapshot.json"),
+                integrityService: integrity
+            ),
+            clock: clock,
+            tickInterval: .seconds(60),
+            restrictionEngine: restrictionEngine,
+            integrityService: integrity,
+            auditLog: auditLog
+        )
+        let coordinator = AppCoordinator(
+            sessionEngine: engine,
+            restrictionEngine: restrictionEngine,
+            browserViewModel: browserVM,
+            environmentRepository: SwiftDataStudyEnvironmentRepository(modelContext: container.mainContext),
+            integrityService: integrity,
+            auditLog: auditLog,
+            themeManager: ThemeManager(initialPreference: .system, appearanceApplier: nil)
+        )
+        return (container, coordinator)
+    }
+
+    @MainActor
+    func testProgrammingStudySeedAllowsDeveloperAppleSubdomainsWithoutBroadWildcard() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockSeedPolicy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let programming = try XCTUnwrap(coordinator.environments.first(where: { $0.name == "Programming Study" }))
+        let appleRule = try XCTUnwrap(programming.allowedWebsites.first(where: { $0.domain == "developer.apple.com" }))
+        XCTAssertEqual(appleRule.effectiveSubdomainPolicy, .includeSubdomains)
+
+        XCTAssertTrue(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "https://developer.apple.com/documentation"),
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: programming.allowedWebsites,
+                browserSettings: programming.browserSettings
+            ).isAllowed
+        )
+        XCTAssertTrue(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "https://docs-assets.developer.apple.com/published/data.json"),
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: programming.allowedWebsites,
+                browserSettings: programming.browserSettings
+            ).isAllowed
+        )
+        XCTAssertFalse(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "https://www.apple.com"),
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: programming.allowedWebsites,
+                browserSettings: programming.browserSettings
+            ).isAllowed
+        )
+        XCTAssertFalse(
+            StudyBrowserNavigationPolicy.evaluate(
+                url: URL(string: "https://evildeveloper.apple.com"),
+                isForMainFrame: true,
+                isEnforcingAllowlist: true,
+                allowedWebsites: programming.allowedWebsites,
+                browserSettings: programming.browserSettings
+            ).isAllowed
+        )
+    }
+
+    @MainActor
+    func testIdleBrowserPermitsNormalWebsitesAndDoesNotForceAppleRedirect() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockIdleBrowser-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let browser = coordinator.browserViewModel
+        _ = browser.resolveOrCreateWebView()
+
+        XCTAssertFalse(coordinator.isPreviewAllowlistEnabled)
+        XCTAssertFalse(browser.isEnforcingAllowlist)
+        XCTAssertFalse(browser.isSessionSnapshotLocked)
+
+        coordinator.openStudyBrowser()
+        XCTAssertEqual(coordinator.selectedSection, .browser)
+        XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
+        XCTAssertFalse(coordinator.isBrowserImmersive)
+        XCTAssertNil(browser.currentURL)
+
+        for urlString in [
+            "https://www.google.com",
+            "https://github.com/apple/swift",
+            "https://www.apple.com",
+            "https://developer.apple.com"
+        ] {
+            let url = try XCTUnwrap(URL(string: urlString))
+            browser.load(url: url)
+            XCTAssertNil(browser.blockedState, "Expected idle Open Browser to allow \(urlString)")
+            XCTAssertEqual(browser.currentURL, url)
+        }
+    }
+
+    @MainActor
+    func testPreviewAllowlistToggleAndEnvironmentPolicyPrecedence() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockPreviewToggle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let browser = coordinator.browserViewModel
+        _ = browser.resolveOrCreateWebView()
+
+        let githubURL = try XCTUnwrap(URL(string: "https://github.com"))
+        let googleURL = try XCTUnwrap(URL(string: "https://www.google.com"))
+        browser.load(url: githubURL)
+        XCTAssertEqual(browser.currentURL, githubURL)
+
+        // Enabling Preview Allowlist enforces Programming Study rules while keeping allowed URL intact
+        coordinator.setPreviewAllowlistEnabled(true)
+        XCTAssertTrue(coordinator.isPreviewAllowlistEnabled)
+        XCTAssertTrue(browser.isEnforcingAllowlist)
+        XCTAssertFalse(browser.isSessionSnapshotLocked)
+        XCTAssertNil(browser.blockedState)
+        XCTAssertEqual(browser.currentURL, githubURL)
+
+        browser.load(url: googleURL)
+        XCTAssertNotNil(browser.blockedState)
+
+        // Disabling Preview restores Open Browser and clears host block cleanly
+        coordinator.setPreviewAllowlistEnabled(false)
+        XCTAssertFalse(coordinator.isPreviewAllowlistEnabled)
+        XCTAssertFalse(browser.isEnforcingAllowlist)
+        XCTAssertNil(browser.blockedState)
+
+        // Environment with enforceBrowserAllowlist = false never falsely reports Allowlist Active even if preview toggle is ON
+        let unrestrictedEnv = StudyEnvironmentConfiguration(
+            name: "Unrestricted Study",
+            allowedWebsites: [],
+            restrictionPolicy: RestrictionPolicy(
+                preset: .custom,
+                enforceBrowserAllowlist: false,
+                enforceAppGuard: false,
+                blockExternalBrowsers: false,
+                enableForegroundKioskOptions: false,
+                allowEarlyCancellation: true
+            )
+        )
+        coordinator.selectEnvironment(unrestrictedEnv, applyToDraft: false)
+        coordinator.setPreviewAllowlistEnabled(true)
+        XCTAssertTrue(coordinator.isPreviewAllowlistEnabled)
+        XCTAssertFalse(browser.isEnforcingAllowlist)
+    }
+
+    @MainActor
+    func testActiveSessionSnapshotOverridesPreviewAndRestoresIdleOnCompletion() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockSessionBrowser-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let browser = coordinator.browserViewModel
+        _ = browser.resolveOrCreateWebView()
+
+        // Ensure idle preview starts OFF
+        XCTAssertFalse(coordinator.isPreviewAllowlistEnabled)
+        XCTAssertFalse(browser.isEnforcingAllowlist)
+
+        // Start a session with browser allowlist active (and app guard disabled for isolated browser test)
+        var draft = coordinator.sessionDraft
+        draft.name = "Strict Browser Session"
+        draft.durationMinutes = 30
+        draft.allowedWebsites = [AllowedWebsiteEntry(domain: "docs.github.com", subdomainPolicy: .exactOnly)]
+        draft.restrictionPolicy = RestrictionPolicy(
+            preset: .browserFocusedStudy,
+            enforceBrowserAllowlist: true,
+            enforceAppGuard: false,
+            blockExternalBrowsers: false,
+            enableForegroundKioskOptions: false,
+            allowEarlyCancellation: true
+        )
+        coordinator.sessionDraft = draft
+        coordinator.startSession()
+
+        XCTAssertTrue(coordinator.isSessionLocked)
+        XCTAssertTrue(browser.isSessionSnapshotLocked)
+        XCTAssertTrue(browser.isEnforcingAllowlist)
+
+        // Attempting to toggle preview, navigate sections, or sync idle preview MUST NOT weaken active session
+        coordinator.setPreviewAllowlistEnabled(false)
+        coordinator.syncBrowserPreviewIfIdle()
+        coordinator.navigate(to: .settings)
+        coordinator.openStudyBrowser()
+        XCTAssertTrue(browser.isSessionSnapshotLocked)
+        XCTAssertTrue(browser.isEnforcingAllowlist)
+
+        browser.load(url: try XCTUnwrap(URL(string: "https://www.google.com")))
+        XCTAssertNotNil(browser.blockedState)
+
+        // Ending active session deactivates lock and returns browser cleanly to idle Open Browser mode
+        coordinator.endSessionEarlyInDevelopment()
+        XCTAssertFalse(coordinator.isSessionLocked)
+        XCTAssertFalse(browser.isSessionSnapshotLocked)
+        XCTAssertFalse(browser.isEnforcingAllowlist)
+    }
+
+    @MainActor
+    func testReturnToStudyHandlesCommittedRedirectDisallowedHomepageAndActiveSessionSafely() throws {
+        let vm = StudyBrowserViewModel()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        vm.attach(webView: webView)
+
+        let githubURL = try XCTUnwrap(URL(string: "https://github.com"))
+        let appleHome = try XCTUnwrap(URL(string: "https://developer.apple.com"))
+        let disallowedApple = try XCTUnwrap(URL(string: "https://www.apple.com"))
+
+        // 1. Committed allowed page followed by blocked navigation recovers to committed page without reload loop
+        vm.updateConfiguration(
+            allowedWebsites: [
+                AllowedWebsiteEntry(domain: "developer.apple.com", subdomainPolicy: .exactOnly),
+                AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains)
+            ],
+            browserSettings: BrowserSettings(homepageURLString: appleHome.absoluteString),
+            isEnforcingAllowlist: true,
+            scopeName: "Test Env",
+            isSessionSnapshotLocked: true
+        )
+        vm.handleNavigationCommitted(navigation: nil, url: githubURL)
+        vm.handleNavigationFinished(navigation: nil, url: githubURL)
+        vm.load(url: try XCTUnwrap(URL(string: "https://reddit.com")))
+        XCTAssertNotNil(vm.blockedState)
+
+        vm.returnToStudy()
+        XCTAssertNil(vm.blockedState)
+        XCTAssertEqual(vm.currentURL, githubURL)
+        XCTAssertTrue(vm.isEnforcingAllowlist)
+
+        // 2. Provisional redirect off homepage avoids looping back to the redirecting homepage
+        vm.resetBrowserState(clearWebsiteData: false)
+        vm.load(url: appleHome)
+        let redirectDecision = vm.evaluateNavigationAction(
+            url: disallowedApple,
+            isForMainFrame: true,
+            isNewWindowRequest: false
+        )
+        XCTAssertFalse(redirectDecision.isAllowed)
+        XCTAssertNotNil(vm.blockedState)
+
+        vm.returnToStudy()
+        XCTAssertNil(vm.blockedState)
+        XCTAssertEqual(vm.currentURL, githubURL)
+
+        // 3. No history and disallowed homepage cleanly clears to empty neutral state without bypassing active lock
+        vm.updateConfiguration(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(homepageURLString: "https://reddit.com"),
+            isEnforcingAllowlist: true,
+            scopeName: "Empty Active Lock",
+            isSessionSnapshotLocked: true
+        )
+        XCTAssertNotNil(vm.blockedState)
+        vm.returnToStudy()
+        XCTAssertNil(vm.blockedState)
+        XCTAssertNil(vm.currentURL)
+        XCTAssertTrue(vm.isEnforcingAllowlist)
     }
 }
