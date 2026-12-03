@@ -29,7 +29,9 @@
 - [ ] Open **Study Browser** and load a permitted website (e.g. `https://github.com`).
 - [ ] Open several tabs with `+` / `Cmd+T`, navigate each to a different website, and switch between them; verify each retains its own URL, page, title, and Back/Forward history without reloading.
 - [ ] Close an inactive tab and then the active tab; verify the previous tab becomes active. Close the last tab and verify a fresh empty tab remains.
-- [ ] Verify `Cmd+L` focuses the address bar, the active tab URL can be edited, bare domains submit, and a new tab focuses the address bar; verify `Cmd+W`, `Cmd+R`, `Cmd+[`, `Cmd+]`, and `Cmd+Option+Left/Right` act on the browser tabs.
+- [ ] Verify `Cmd+L` focuses and selects the address bar, bare domains submit, search phrases use the configured provider, and a new tab focuses the address bar; verify `Cmd+T`, `Cmd+W`, `Cmd+R`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, and `Cmd+Option+Left/Right` act on the browser tabs.
+- [ ] Configure Google or DuckDuckGo as the environment search provider, save the environment, and verify address-bar searches use that provider while website URLs still navigate directly.
+- [ ] Verify the Home control opens the configured homepage and remains unavailable when no homepage is configured.
 - [ ] Verify Back, Forward, Reload, Stop, and loading progress bar work smoothly.
 - [ ] Attempt to navigate to a disallowed domain (e.g. `https://youtube.com`), lookalike (`https://evilgithub.com`), IP URL (`http://127.0.0.1`), and `javascript:alert(1)`; verify the Blocked Navigation screen appears without crashing and **Return to Study** works.
 - [ ] With Preview Allowlist enabled and during an active study session, repeat disallowed navigation in a second tab (including a redirect and popup link); verify every tab still enforces the preview policy or immutable session snapshot.
@@ -121,6 +123,28 @@
 - [ ] Reload and use Back/Forward, then enter and exit native macOS fullscreen and Browser Immersive. Confirm the same page and browser history remain usable after each transition.
 - [ ] Navigate to Dashboard and back to Study Browser. Confirm navigation still works and no duplicate browser window/view appears.
 - [ ] With Preview Allowlist off, verify unrestricted idle browsing. With Preview Allowlist on, verify an unlisted site is blocked. During an active session, verify only the session snapshot controls navigation and remains enforced across sidebar and fullscreen transitions.
+
+## 12. Browser V2.1 Workspace Acceptance
+1. [ ] Open StudyLock in a normal window.
+2. [ ] Navigate to Study Browser.
+3. [ ] Verify the application sidebar is fully visible.
+4. [ ] Create three tabs.
+5. [ ] Open GitHub in the first tab, Apple Developer in the second, and Google in the third.
+6. [ ] Switch between tabs and verify each page and its navigation state are retained.
+7. [ ] Navigate backward and forward.
+8. [ ] Edit the address bar, submit a bare domain, and submit a search phrase.
+9. [ ] Close individual tabs, including a background tab while another page is loading.
+10. [ ] Collapse and expand the application sidebar without losing the selected destination.
+11. [ ] Resize the window to a narrow supported size and confirm tabs scroll while essential toolbar controls remain visible.
+12. [ ] Enter macOS fullscreen.
+13. [ ] Verify all browser controls remain accessible in fullscreen.
+14. [ ] Start an active study session with an allowlist.
+15. [ ] Verify every tab enforces the installed allowlist.
+16. [ ] Attempt blocked navigation in a background tab.
+17. [ ] Switch to the background tab and verify its blocked state remains enforced.
+18. [ ] End the active session.
+19. [ ] Verify restriction teardown and browser cleanup/recovery behavior.
+20. [ ] Close the last tab and verify a usable new-tab page remains.
 
 ---
 

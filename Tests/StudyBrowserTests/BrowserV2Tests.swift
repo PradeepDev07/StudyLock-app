@@ -33,13 +33,42 @@ final class BrowserV2Tests: XCTestCase {
             )
         }
         XCTAssertEqual(
+            BrowserNavigationValidator.parseAddressBarInput(
+                "study plan",
+                searchProvider: .duckDuckGo
+            ),
+            .loadableURL(try XCTUnwrap(URL(string: "https://duckduckgo.com/?q=study%20plan")))
+        )
+        XCTAssertEqual(
+            BrowserNavigationValidator.parseAddressBarInput("github"),
+            .loadableURL(try XCTUnwrap(URL(string: "https://www.google.com/search?q=github")))
+        )
+        XCTAssertEqual(
             BrowserNavigationValidator.parseAddressBarInput("javascript:alert(1)"),
             .blocked(reason: .unsupportedScheme("javascript"), rawInput: "javascript:alert(1)")
         )
         XCTAssertEqual(
-            BrowserNavigationValidator.parseAddressBarInput("not a url"),
-            .blocked(reason: .invalidURL, rawInput: "not a url")
+            BrowserNavigationValidator.parseAddressBarInput(""),
+            .blocked(reason: .invalidURL, rawInput: "")
         )
+    }
+
+    func testOlderBrowserSettingsDecodeWithDefaultSearchProvider() throws {
+        let legacyJSON = """
+        {
+          "blockDisallowedSubframes": true,
+          "openPopupsInCurrentTab": true,
+          "clearWebsiteDataOnSessionEnd": false
+        }
+        """
+
+        let settings = try JSONDecoder().decode(
+            BrowserSettings.self,
+            from: XCTUnwrap(legacyJSON.data(using: .utf8))
+        )
+
+        XCTAssertNil(settings.searchProvider)
+        XCTAssertEqual(settings.effectiveSearchProvider, .google)
     }
 
     func testNavigationValidatorAllowsIdleBrowsingAndBlocksRedirectTargetsAndUnsafeSchemes() throws {
@@ -152,6 +181,51 @@ final class BrowserV2Tests: XCTestCase {
 
         XCTAssertEqual(webView.requestedURLs, [try XCTUnwrap(URL(string: "https://github.com"))])
         XCTAssertNil(controller.blockedState)
+    }
+
+    @MainActor
+    func testAddressBarSearchUsesTheConfiguredProvider() throws {
+        let controller = makeController()
+        let webView = try XCTUnwrap(controller.createWebView() as? RecordingBrowserWebView)
+        controller.configureIdle(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(searchProvider: .duckDuckGo),
+            previewAllowlistEnabled: false,
+            scopeName: "Open Browser"
+        )
+
+        controller.setAddressBarText("how to focus")
+        controller.navigateToAddressBarInput()
+
+        let requestedURL = try XCTUnwrap(webView.requestedURLs.first)
+        XCTAssertEqual(requestedURL.host, "duckduckgo.com")
+        XCTAssertEqual(
+            URLComponents(url: requestedURL, resolvingAgainstBaseURL: false)?.queryItems?.first?.value,
+            "how to focus"
+        )
+        XCTAssertNil(controller.blockedState)
+    }
+
+    @MainActor
+    func testAddressBarSearchRemainsSubjectToTheActiveAllowlist() throws {
+        let controller = makeController()
+        let webView = try XCTUnwrap(controller.createWebView() as? RecordingBrowserWebView)
+        let snapshot = EnvironmentSnapshot(
+            environmentName: "GitHub Study",
+            allowedApplications: [],
+            allowedWebsites: [AllowedWebsiteEntry(domain: "github.com")],
+            restrictionPolicy: .browserFocusedStudy,
+            browserSettings: BrowserSettings(searchProvider: .google),
+            capabilitiesAtCapture: []
+        )
+        controller.applySessionSnapshot(snapshot)
+        controller.setAddressBarText("how to focus")
+
+        controller.navigateToAddressBarInput()
+
+        XCTAssertNotNil(controller.blockedState)
+        XCTAssertNil(controller.pendingURL)
+        XCTAssertTrue(webView.requestedURLs.isEmpty)
     }
 
     @MainActor

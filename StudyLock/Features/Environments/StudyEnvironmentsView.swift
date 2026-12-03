@@ -480,6 +480,14 @@ private struct EnvironmentEditorSheet: View {
                                 .font(StudyLockTypography.cardTitle)
                             TextField("Optional Homepage URL (https://...)", text: $homepageInput)
                                 .textFieldStyle(.roundedBorder)
+                            Picker("Search Provider", selection: Binding(
+                                get: { draft.browserSettings.effectiveSearchProvider },
+                                set: { draft.browserSettings.searchProvider = $0 }
+                            )) {
+                                ForEach(BrowserSearchProvider.allCases) { provider in
+                                    Text(provider.title).tag(provider)
+                                }
+                            }
                             Toggle("Block disallowed third-party subframes/iframes", isOn: $draft.browserSettings.blockDisallowedSubframes)
                             Toggle("Open allowed target=_blank links in current browser tab", isOn: $draft.browserSettings.openPopupsInCurrentTab)
                             Toggle("Clear browser cookies/cache when session ends", isOn: $draft.browserSettings.clearWebsiteDataOnSessionEnd)

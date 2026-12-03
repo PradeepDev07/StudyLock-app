@@ -22,11 +22,20 @@ enum BrowserNavigationValidator {
     private static let allowedSchemes: Set<String> = ["http", "https"]
     private static let internalSubframeSchemes: Set<String> = ["about", "blob"]
 
-    static func parseAddressBarInput(_ rawInput: String) -> BrowserAddressInputResult {
+    static func parseAddressBarInput(
+        _ rawInput: String,
+        searchProvider: BrowserSearchProvider = .google
+    ) -> BrowserAddressInputResult {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+        guard !trimmed.isEmpty else {
             return .blocked(reason: .invalidURL, rawInput: rawInput)
+        }
+
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            guard let url = searchProvider.searchURL(for: trimmed) else {
+                return .blocked(reason: .invalidURL, rawInput: rawInput)
+            }
+            return .loadableURL(url)
         }
 
         if let schemeRange = trimmed.range(of: "://") {
@@ -51,6 +60,16 @@ enum BrowserNavigationValidator {
             if !looksLikeHostPort {
                 return .blocked(reason: .unsupportedScheme(beforeColon.lowercased()), rawInput: trimmed)
             }
+        }
+
+        if !trimmed.contains("."),
+           !trimmed.contains("/"),
+           !trimmed.hasPrefix("["),
+           !trimmed.lowercased().hasPrefix("localhost") {
+            guard let url = searchProvider.searchURL(for: trimmed) else {
+                return .blocked(reason: .invalidURL, rawInput: trimmed)
+            }
+            return .loadableURL(url)
         }
 
         guard let url = URL(string: "https://\(trimmed)"), url.host != nil else {

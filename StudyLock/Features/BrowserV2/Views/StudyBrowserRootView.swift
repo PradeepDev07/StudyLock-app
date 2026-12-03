@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct StudyBrowserRootView: View {
@@ -95,7 +96,21 @@ struct StudyBrowserRootView: View {
             Button("Previous Tab") {
                 browser.selectAdjacentTab(offset: -1)
             }
+            .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
+            Button("Previous Tab") {
+                browser.selectAdjacentTab(offset: -1)
+            }
             .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
+            Button("Next Tab") {
+                browser.selectAdjacentTab(offset: 1)
+            }
+            .keyboardShortcut(.tab, modifiers: .control)
             .frame(width: 0, height: 0)
             .opacity(0.001)
             .accessibilityHidden(true)
@@ -106,6 +121,13 @@ struct StudyBrowserRootView: View {
             .frame(width: 0, height: 0)
             .opacity(0.001)
             .accessibilityHidden(true)
+        }
+        .onChange(of: addressBarFocused) { _, isFocused in
+            guard isFocused else { return }
+            Task { @MainActor in
+                await Task.yield()
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+            }
         }
     }
 
@@ -304,6 +326,16 @@ struct StudyBrowserRootView: View {
             .accessibilityLabel("Forward")
 
             Button {
+                browser.openHomepage()
+            } label: {
+                Image(systemName: "house")
+            }
+            .buttonStyle(BrandIconButtonStyle())
+            .disabled(browser.browserSettings.validatedHomepageURL == nil)
+            .accessibilityLabel("Home")
+            .help("Open the configured study homepage")
+
+            Button {
                 browser.isLoading ? browser.stopLoading() : browser.reload()
             } label: {
                 Image(systemName: browser.isLoading ? "xmark" : "arrow.clockwise")
@@ -317,7 +349,7 @@ struct StudyBrowserRootView: View {
             )
 
             TextField(
-                "Enter website URL",
+                "Search or enter a website",
                 text: Binding(
                     get: { browser.addressBarText },
                     set: { browser.setAddressBarText($0) }
@@ -439,20 +471,36 @@ struct StudyBrowserRootView: View {
             Text(
                 browser.browserSettings.validatedHomepageURL.map {
                     "Study homepage: \($0.host ?? $0.absoluteString)"
-                } ?? "Enter a website address above to begin browsing."
+                } ?? "Search the web or enter a website address to begin browsing."
             )
             .font(StudyLockTypography.body)
             .foregroundStyle(StudyLockTheme.secondaryText)
             .multilineTextAlignment(.center)
 
+            HStack(spacing: StudyLockSpacing.xs) {
+                TextField(
+                    "Search or enter a website",
+                    text: Binding(
+                        get: { browser.addressBarText },
+                        set: { browser.setAddressBarText($0) }
+                    )
+                )
+                .textFieldStyle(.plain)
+                .brandTextField(isFocused: addressBarFocused)
+                .focused($addressBarFocused)
+                .frame(maxWidth: 420)
+                .onSubmit {
+                    browser.navigateToAddressBarInput()
+                }
+                .accessibilityLabel("Search or enter a website")
+
+                Button("Go", action: browser.navigateToAddressBarInput)
+                    .buttonStyle(PrimaryActionButtonStyle())
+            }
+
             if browser.browserSettings.validatedHomepageURL != nil {
                 Button("Open Study Homepage", action: browser.openHomepage)
                     .buttonStyle(PrimaryActionButtonStyle())
-            } else {
-                Button("Enter Website URL") {
-                    addressBarFocused = true
-                }
-                .buttonStyle(PrimaryActionButtonStyle())
             }
         }
         .padding(StudyLockSpacing.xl)

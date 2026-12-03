@@ -123,7 +123,10 @@ final class BrowserTabController {
     }
 
     func navigateToAddressBarInput() {
-        switch BrowserNavigationValidator.parseAddressBarInput(state.addressBarText) {
+        switch BrowserNavigationValidator.parseAddressBarInput(
+            state.addressBarText,
+            searchProvider: browserSettings.effectiveSearchProvider
+        ) {
         case let .loadableURL(url):
             navigate(to: url)
         case let .blocked(reason, rawInput):

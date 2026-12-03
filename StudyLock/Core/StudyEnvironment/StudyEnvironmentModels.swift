@@ -1,22 +1,57 @@
 import Foundation
 
+enum BrowserSearchProvider: String, Codable, CaseIterable, Identifiable, Sendable {
+    case google
+    case duckDuckGo
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .google: "Google"
+        case .duckDuckGo: "DuckDuckGo"
+        }
+    }
+
+    func searchURL(for query: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        switch self {
+        case .google:
+            components.host = "www.google.com"
+            components.path = "/search"
+        case .duckDuckGo:
+            components.host = "duckduckgo.com"
+        }
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        return components.url
+    }
+}
+
 struct BrowserSettings: Codable, Hashable, Sendable {
     var homepageURLString: String?
+    var searchProvider: BrowserSearchProvider?
     var blockDisallowedSubframes: Bool
     var openPopupsInCurrentTab: Bool
     var clearWebsiteDataOnSessionEnd: Bool
 
     init(
         homepageURLString: String? = nil,
+        searchProvider: BrowserSearchProvider? = nil,
         blockDisallowedSubframes: Bool = true,
         openPopupsInCurrentTab: Bool = true,
         clearWebsiteDataOnSessionEnd: Bool = false
     ) {
         let trimmed = homepageURLString?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.homepageURLString = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.searchProvider = searchProvider
         self.blockDisallowedSubframes = blockDisallowedSubframes
         self.openPopupsInCurrentTab = openPopupsInCurrentTab
         self.clearWebsiteDataOnSessionEnd = clearWebsiteDataOnSessionEnd
+    }
+
+    var effectiveSearchProvider: BrowserSearchProvider {
+        searchProvider ?? .google
     }
 
     var validatedHomepageURL: URL? {

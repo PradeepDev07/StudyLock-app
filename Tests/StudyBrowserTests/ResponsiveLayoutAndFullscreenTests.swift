@@ -373,5 +373,6 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
         XCTAssertFalse(coordinator.isBrowserImmersive)
         XCTAssertFalse(coordinator.browserController.isEnforcingAllowlist)
+        XCTAssertNil(coordinator.browserController.currentURL)
     }
 }
