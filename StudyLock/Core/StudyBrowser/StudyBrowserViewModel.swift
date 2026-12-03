@@ -175,7 +175,7 @@ final class StudyBrowserViewModel {
 
     func openHomepageOrFirstAllowedSite(onlyIfHomepageConfigured: Bool = false) {
         if let homepage = browserSettings.validatedHomepageURL,
-           homepage != lastRedirectBlockSourceURL {
+           !urlsMatch(homepage, lastRedirectBlockSourceURL) {
             let decision = StudyBrowserNavigationPolicy.evaluate(
                 url: homepage,
                 isForMainFrame: true,
@@ -199,7 +199,7 @@ final class StudyBrowserViewModel {
     func load(url: URL) {
         navigationErrorMessage = nil
         lastFailedURL = nil
-        if url != lastRedirectBlockSourceURL {
+        if !urlsMatch(url, lastRedirectBlockSourceURL) {
             lastRedirectBlockSourceURL = nil
         }
         let decision = StudyBrowserNavigationPolicy.evaluate(
@@ -289,10 +289,10 @@ final class StudyBrowserViewModel {
         pendingURL = nil
         activeMainNavigationID = nil
 
-        // 1. If a safe, non-looping page is already committed or currently safe, return cleanly to it without reloading.
-        let committedCandidate = lastCommittedURL ?? webView?.url ?? currentURL
+        // 1. If a safe, non-looping page is already committed, return cleanly to it without reloading.
+        let committedCandidate = lastCommittedURL ?? currentURL
         if let committedCandidate,
-           committedCandidate != lastRedirectBlockSourceURL,
+           !urlsMatch(committedCandidate, lastRedirectBlockSourceURL),
            StudyBrowserNavigationPolicy.evaluate(
                url: committedCandidate,
                isForMainFrame: true,
@@ -309,7 +309,7 @@ final class StudyBrowserViewModel {
         // 2. Try navigating back only if the previous history item passes active policy and won't loop.
         if canGoBack,
            let backURL = webView?.backForwardList.backItem?.url,
-           backURL != lastRedirectBlockSourceURL,
+           !urlsMatch(backURL, lastRedirectBlockSourceURL),
            StudyBrowserNavigationPolicy.evaluate(
                url: backURL,
                isForMainFrame: true,
@@ -332,8 +332,8 @@ final class StudyBrowserViewModel {
 
         // 4. Load configured homepage only when permitted and not the redirect source that caused the block.
         if let homepage = browserSettings.validatedHomepageURL,
-           homepage != lastRedirectBlockSourceURL,
-           homepage.absoluteString != blockedState?.blockedURLString,
+           !urlsMatch(homepage, lastRedirectBlockSourceURL),
+           !urlsMatch(homepage, URL(string: blockedState?.blockedURLString ?? "")),
            StudyBrowserNavigationPolicy.evaluate(
                url: homepage,
                isForMainFrame: true,
@@ -351,7 +351,7 @@ final class StudyBrowserViewModel {
             let domain = rule.domain.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !domain.isEmpty,
                   let siteURL = URL(string: "https://\(domain)"),
-                  siteURL != lastRedirectBlockSourceURL,
+                  !urlsMatch(siteURL, lastRedirectBlockSourceURL),
                   StudyBrowserNavigationPolicy.evaluate(
                       url: siteURL,
                       isForMainFrame: true,
@@ -415,7 +415,7 @@ final class StudyBrowserViewModel {
             }
         case let .block(reason, blockedString, mainFrame):
             if mainFrame {
-                if let pendingURL, pendingURL.absoluteString != blockedString {
+                if let pendingURL, !urlsMatch(pendingURL, URL(string: blockedString)) {
                     lastRedirectBlockSourceURL = pendingURL
                     self.pendingURL = nil
                     currentURL = lastCommittedURL
@@ -529,6 +529,23 @@ final class StudyBrowserViewModel {
         } else {
             navigationErrorMessage = error.localizedDescription
         }
+    }
+
+    private func urlsMatch(_ lhs: URL?, _ rhs: URL?) -> Bool {
+        guard let lhs, let rhs else { return false }
+        if lhs.standardized == rhs.standardized {
+            return true
+        }
+        guard let lScheme = lhs.scheme?.lowercased(),
+              let rScheme = rhs.scheme?.lowercased(),
+              lScheme == rScheme else {
+            return false
+        }
+        let lHost = lhs.host?.lowercased() ?? ""
+        let rHost = rhs.host?.lowercased() ?? ""
+        let lPath = lhs.path == "/" ? "" : lhs.path
+        let rPath = rhs.path == "/" ? "" : rhs.path
+        return lHost == rHost && lPath == rPath && lhs.query == rhs.query && lhs.port == rhs.port
     }
 
     private func observe(webView: WKWebView) {

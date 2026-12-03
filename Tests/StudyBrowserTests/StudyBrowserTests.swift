@@ -306,6 +306,7 @@ final class StudyBrowserTests: XCTestCase {
         let browserVM = StudyBrowserViewModel()
         let restrictionEngine = RestrictionEngine(
             browserViewModel: browserVM,
+            appRestrictionProvider: nil,
             recoveryStore: RestrictionRecoveryStore(
                 fileURL: tempDir.appendingPathComponent("restriction.json"),
                 integrityService: integrity
@@ -342,7 +343,8 @@ final class StudyBrowserTests: XCTestCase {
             .appendingPathComponent("StudyLockSeedPolicy-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let (container, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        defer { _ = container }
         let programming = try XCTUnwrap(coordinator.environments.first(where: { $0.name == "Programming Study" }))
         let appleRule = try XCTUnwrap(programming.allowedWebsites.first(where: { $0.domain == "developer.apple.com" }))
         XCTAssertEqual(appleRule.effectiveSubdomainPolicy, .includeSubdomains)
@@ -391,7 +393,8 @@ final class StudyBrowserTests: XCTestCase {
             .appendingPathComponent("StudyLockIdleBrowser-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let (container, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        defer { _ = container }
         let browser = coordinator.browserViewModel
         _ = browser.resolveOrCreateWebView()
 
@@ -424,7 +427,8 @@ final class StudyBrowserTests: XCTestCase {
             .appendingPathComponent("StudyLockPreviewToggle-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let (container, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        defer { _ = container }
         let browser = coordinator.browserViewModel
         _ = browser.resolveOrCreateWebView()
 
@@ -463,7 +467,10 @@ final class StudyBrowserTests: XCTestCase {
                 allowEarlyCancellation: true
             )
         )
-        coordinator.selectEnvironment(unrestrictedEnv, applyToDraft: false)
+        let savedUnrestricted = try SwiftDataStudyEnvironmentRepository(modelContext: container.mainContext)
+            .create(unrestrictedEnv)
+        coordinator.reloadEnvironments()
+        coordinator.selectEnvironment(savedUnrestricted, applyToDraft: false)
         coordinator.setPreviewAllowlistEnabled(true)
         XCTAssertTrue(coordinator.isPreviewAllowlistEnabled)
         XCTAssertFalse(browser.isEnforcingAllowlist)
@@ -475,7 +482,8 @@ final class StudyBrowserTests: XCTestCase {
             .appendingPathComponent("StudyLockSessionBrowser-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let (_, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        let (container, coordinator) = try makeCoordinatorStack(tempDir: tempDir)
+        defer { _ = container }
         let browser = coordinator.browserViewModel
         _ = browser.resolveOrCreateWebView()
 

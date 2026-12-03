@@ -19,6 +19,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         let browserViewModel = StudyBrowserViewModel()
         let restrictionEngine = RestrictionEngine(
             browserViewModel: browserViewModel,
+            appRestrictionProvider: nil,
             recoveryStore: RestrictionRecoveryStore(
                 fileURL: tempDir.appendingPathComponent("restriction.json"),
                 integrityService: integrity
