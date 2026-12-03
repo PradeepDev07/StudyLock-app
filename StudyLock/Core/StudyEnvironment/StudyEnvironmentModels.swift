@@ -22,6 +22,7 @@ enum BrowserSearchProvider: String, Codable, CaseIterable, Identifiable, Sendabl
             components.path = "/search"
         case .duckDuckGo:
             components.host = "duckduckgo.com"
+            components.path = "/"
         }
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         return components.url
