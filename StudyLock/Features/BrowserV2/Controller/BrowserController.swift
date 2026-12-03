@@ -21,6 +21,7 @@ final class BrowserTabController {
     private var webViewCoordinator: BrowserWebViewCoordinator?
     private var observations: [NSKeyValueObservation] = []
     private var activeNavigationID: ObjectIdentifier?
+    private var faviconRequestID = UUID()
     @ObservationIgnored
     private weak var attachedWebView: WKWebView?
 
@@ -270,6 +271,7 @@ final class BrowserTabController {
     }
 
     func dispose() {
+        faviconRequestID = UUID()
         webView?.stopLoading()
         observations.forEach { $0.invalidate() }
         observations.removeAll()
@@ -331,6 +333,7 @@ final class BrowserTabController {
     }
 
     func resetBrowserState(clearWebsiteData: Bool) {
+        faviconRequestID = UUID()
         webView?.stopLoading()
         activeNavigationID = nil
         state = BrowserState()
@@ -374,6 +377,8 @@ final class BrowserTabController {
     }
 
     func handleProvisionalNavigationStarted(_ navigation: WKNavigation?, url: URL?) {
+        faviconRequestID = UUID()
+        state.faviconData = nil
         if let navigation {
             activeNavigationID = ObjectIdentifier(navigation)
         }
@@ -412,6 +417,36 @@ final class BrowserTabController {
         }
         state.estimatedProgress = 1
         state.error = nil
+    }
+
+    func loadFavicon(from webView: WKWebView) {
+        guard webView === self.webView,
+              let url = webView.url,
+              validate(url: url, isMainFrame: true).isAllowed else {
+            state.faviconData = nil
+            return
+        }
+
+        let requestID = UUID()
+        faviconRequestID = requestID
+        webView.evaluateJavaScript(Self.faviconScript) { [weak self, weak webView] result, _ in
+            guard let self,
+                  let webView,
+                  webView === self.webView,
+                  self.faviconRequestID == requestID else {
+                return
+            }
+            guard let dataURL = result as? String,
+                  let separator = dataURL.firstIndex(of: ","),
+                  dataURL.hasPrefix("data:image/"),
+                  let data = Data(base64Encoded: String(dataURL[dataURL.index(after: separator)...])),
+                  !data.isEmpty,
+                  data.count <= 256 * 1024 else {
+                self.state.faviconData = nil
+                return
+            }
+            self.state.faviconData = data
+        }
     }
 
     func handleNavigationError(
@@ -495,6 +530,39 @@ final class BrowserTabController {
             configuration: configuration
         )
     }
+
+    private static let faviconScript = """
+    (async () => {
+      const candidates = Array.from(
+        document.querySelectorAll('link[rel~="icon"], link[rel="shortcut icon"]'),
+        link => link.href
+      );
+      candidates.push(new URL('/favicon.ico', location.href).href);
+      for (const candidate of candidates) {
+        try {
+          const iconURL = new URL(candidate, location.href);
+          if (iconURL.protocol !== 'http:' && iconURL.protocol !== 'https:') continue;
+          if (iconURL.origin !== location.origin) continue;
+          const response = await fetch(iconURL.href, {
+            cache: 'force-cache',
+            credentials: 'same-origin',
+            mode: 'same-origin',
+            redirect: 'error'
+          });
+          if (!response.ok) continue;
+          const icon = await response.blob();
+          if (!icon.type.startsWith('image/') || icon.size > 262144) continue;
+          return await new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(icon);
+          });
+        } catch (_) {}
+      }
+      return null;
+    })()
+    """
 
     private func isCurrentNavigation(_ navigation: WKNavigation?) -> Bool {
         guard let navigation, let activeNavigationID else { return true }
@@ -613,6 +681,7 @@ final class BrowserController {
                 id: id,
                 title: controller.pageTitle,
                 url: controller.currentURL,
+                faviconData: controller.state.faviconData,
                 isLoading: controller.isLoading,
                 canGoBack: controller.canGoBack,
                 canGoForward: controller.canGoForward

@@ -62,6 +62,7 @@ final class BrowserWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         controller?.handleNavigationFinished(navigation, url: webView.url)
+        controller?.loadFavicon(from: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

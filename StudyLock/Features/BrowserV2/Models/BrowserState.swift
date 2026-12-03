@@ -29,6 +29,7 @@ struct BrowserState: Equatable {
     var lastCommittedURL: URL?
     var pendingURL: URL?
     var lastFailedURL: URL?
+    var faviconData: Data?
     var pageTitle = ""
     var navigationState: BrowserNavigationState = .idle
     var estimatedProgress = 0.0
@@ -47,6 +48,7 @@ struct BrowserTab: Equatable, Identifiable {
     let id: UUID
     var title = ""
     var url: URL?
+    var faviconData: Data?
     var isLoading = false
     var canGoBack = false
     var canGoForward = false
@@ -59,6 +61,7 @@ struct BrowserTab: Equatable, Identifiable {
         id: UUID,
         title: String,
         url: URL?,
+        faviconData: Data? = nil,
         isLoading: Bool,
         canGoBack: Bool,
         canGoForward: Bool
@@ -66,6 +69,7 @@ struct BrowserTab: Equatable, Identifiable {
         self.id = id
         self.title = title
         self.url = url
+        self.faviconData = faviconData
         self.isLoading = isLoading
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward

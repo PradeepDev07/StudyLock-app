@@ -124,7 +124,7 @@
 - [ ] Navigate to Dashboard and back to Study Browser. Confirm navigation still works and no duplicate browser window/view appears.
 - [ ] With Preview Allowlist off, verify unrestricted idle browsing. With Preview Allowlist on, verify an unlisted site is blocked. During an active session, verify only the session snapshot controls navigation and remains enforced across sidebar and fullscreen transitions.
 
-## 12. Browser V2.1 Workspace Acceptance
+## 12. Browser V2.2 Workspace Acceptance
 1. [ ] Open StudyLock in a normal window.
 2. [ ] Navigate to Study Browser.
 3. [ ] Verify the application sidebar is fully visible.
@@ -145,6 +145,27 @@
 18. [ ] End the active session.
 19. [ ] Verify restriction teardown and browser cleanup/recovery behavior.
 20. [ ] Close the last tab and verify a usable new-tab page remains.
+
+### Tab favicon checks
+- [ ] Load a page with a same-origin `rel="icon"` resource and verify its favicon appears on that tab.
+- [ ] Load a page without an available same-origin favicon and verify the globe fallback appears.
+- [ ] Load a page whose icon is cross-origin or redirects; verify the request is not followed and the globe fallback remains.
+- [ ] Navigate to another page while the favicon is pending and verify a stale icon does not replace the new page's icon.
+
+## 13. Browser V2.2 Verification Record
+
+**Recorded:** 2026-12-03
+**Environment:** Linux x86_64 workspace; not a macOS host.
+
+- [x] Source review confirmed the sidebar uses an independently scrolling navigation list between a fixed header and footer. No physical screenshot files were available in the workspace for comparison.
+- [x] `git diff --check` passed.
+- [ ] macOS XCTest suite: **not run** (`xcodebuild` unavailable on this host).
+- [ ] Debug build: **not run** (`xcodebuild` unavailable on this host).
+- [ ] Release arm64 build and packaging: **not run** (`xcodebuild` and `xcodegen` unavailable on this host).
+- [ ] Physical Mac window checks at 900 × 650, 1100 × 750, 1440 × 900, and fullscreen: **not performed**.
+- [ ] Physical Mac sidebar, toolbar, favicon, tab-state, keyboard shortcut, and active-session regression checks: **not performed**.
+
+Do not treat unchecked UI or build items above as passed. Complete them on a physical Mac before accepting or packaging this change.
 
 ---
 

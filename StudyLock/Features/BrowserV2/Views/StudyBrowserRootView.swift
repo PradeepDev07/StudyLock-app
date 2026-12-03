@@ -136,6 +136,26 @@ struct StudyBrowserRootView: View {
         addressBarFocused = true
     }
 
+    @ViewBuilder
+    private func tabIcon(_ tab: BrowserTab) -> some View {
+        if let data = tab.faviconData, let image = NSImage(data: data) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 14, height: 14)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "globe")
+                .foregroundStyle(
+                    tab.id == browser.activeTabID
+                        ? StudyLockTheme.primaryAccent
+                        : StudyLockTheme.secondaryText
+                )
+                .accessibilityHidden(true)
+        }
+    }
+
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: StudyLockSpacing.md) {
@@ -201,12 +221,7 @@ struct StudyBrowserRootView: View {
                                             .controlSize(.small)
                                             .tint(StudyLockTheme.primaryAccent)
                                     } else {
-                                        Image(systemName: "globe")
-                                            .foregroundStyle(
-                                                tab.id == browser.activeTabID
-                                                    ? StudyLockTheme.primaryAccent
-                                                    : StudyLockTheme.secondaryText
-                                            )
+                                        tabIcon(tab)
                                     }
                                     Text(tab.displayTitle)
                                         .lineLimit(1)
