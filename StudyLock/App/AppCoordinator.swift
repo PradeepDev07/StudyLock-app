@@ -68,7 +68,7 @@ final class AppCoordinator {
 
     let sessionEngine: SessionEngine
     let restrictionEngine: RestrictionEngine
-    let browserViewModel: StudyBrowserViewModel
+    let browserController: BrowserController
     let environmentRepository: (any StudyEnvironmentProviding)?
     let applicationCatalog: ApplicationCatalogService
     let guardianService: GuardianAuthorizationService
@@ -90,7 +90,7 @@ final class AppCoordinator {
     init(
         sessionEngine: SessionEngine,
         restrictionEngine: RestrictionEngine? = nil,
-        browserViewModel: StudyBrowserViewModel? = nil,
+        browserController: BrowserController? = nil,
         environmentRepository: (any StudyEnvironmentProviding)? = nil,
         applicationCatalog: ApplicationCatalogService = ApplicationCatalogService(),
         guardianService: GuardianAuthorizationService? = nil,
@@ -99,8 +99,18 @@ final class AppCoordinator {
         watchdogService: (any WatchdogControlling)? = nil,
         themeManager: ThemeManager? = nil
     ) {
-        let resolvedBrowser = browserViewModel ?? StudyBrowserViewModel()
-        let resolvedRestrictions = restrictionEngine ?? RestrictionEngine(browserViewModel: resolvedBrowser)
+        let sessionRestrictions = sessionEngine.restrictionEngine
+        let resolvedBrowser = browserController
+            ?? restrictionEngine?.browserController
+            ?? sessionRestrictions?.browserController
+            ?? BrowserController()
+        let resolvedRestrictions = restrictionEngine
+            ?? sessionRestrictions
+            ?? RestrictionEngine(browserController: resolvedBrowser)
+        precondition(
+            resolvedRestrictions.browserController === resolvedBrowser,
+            "AppCoordinator and RestrictionEngine must share one BrowserController."
+        )
         let resolvedIntegrity = integrityService ?? SessionIntegrityService()
         let resolvedAudit = auditLog ?? SecurityAuditLog(integrityService: resolvedIntegrity)
         let resolvedGuardian = guardianService ?? GuardianAuthorizationService(
@@ -110,7 +120,7 @@ final class AppCoordinator {
 
         self.sessionEngine = sessionEngine
         self.restrictionEngine = resolvedRestrictions
-        self.browserViewModel = resolvedBrowser
+        self.browserController = resolvedBrowser
         self.environmentRepository = environmentRepository
         self.applicationCatalog = applicationCatalog
         self.guardianService = resolvedGuardian
@@ -291,7 +301,7 @@ final class AppCoordinator {
 
     func setPreviewAllowlistEnabled(_ enabled: Bool) {
         guard !isSessionLocked,
-              !browserViewModel.isSessionSnapshotLocked,
+              !browserController.isSessionSnapshotLocked,
               !restrictionEngine.browserProvider.isActive else {
             return
         }
@@ -521,8 +531,12 @@ final class AppCoordinator {
 
     func openStudyBrowser() {
         navigate(to: .browser)
-        if browserViewModel.currentURL == nil && browserViewModel.isEnforcingAllowlist {
-            browserViewModel.openHomepageOrFirstAllowedSite(onlyIfHomepageConfigured: !isSessionLocked)
+        if browserController.currentURL == nil && browserController.isEnforcingAllowlist {
+            if browserController.browserSettings.validatedHomepageURL != nil {
+                browserController.openHomepage()
+            } else if let first = browserController.allowedWebsites.first {
+                browserController.openAllowedWebsite(first)
+            }
         }
     }
 
@@ -530,26 +544,24 @@ final class AppCoordinator {
         guard !sessionEngine.hasActiveSession,
               !sessionEngine.currentState.isLocked,
               !restrictionEngine.browserProvider.isActive,
-              !browserViewModel.isSessionSnapshotLocked else {
+              !browserController.isSessionSnapshotLocked else {
             return
         }
         if let env = activeOrSelectedEnvironment {
             let effectivePreview = isPreviewAllowlistEnabled && env.restrictionPolicy.enforceBrowserAllowlist
-            browserViewModel.updateConfiguration(
+            browserController.configureIdle(
                 allowedWebsites: env.allowedWebsites,
                 browserSettings: env.browserSettings,
-                isEnforcingAllowlist: effectivePreview,
-                scopeName: effectivePreview ? "\(env.name) (Preview)" : "Open Browser",
-                isSessionSnapshotLocked: false
+                previewAllowlistEnabled: effectivePreview,
+                scopeName: "\(env.name) (Preview)"
             )
         } else {
             let effectivePreview = isPreviewAllowlistEnabled && sessionDraft.effectiveRestrictionPolicy.enforceBrowserAllowlist
-            browserViewModel.updateConfiguration(
+            browserController.configureIdle(
                 allowedWebsites: sessionDraft.allowedWebsites,
                 browserSettings: sessionDraft.effectiveBrowserSettings,
-                isEnforcingAllowlist: effectivePreview,
-                scopeName: effectivePreview ? "Draft Preview" : "Open Browser",
-                isSessionSnapshotLocked: false
+                previewAllowlistEnabled: effectivePreview,
+                scopeName: "Draft Preview"
             )
         }
     }

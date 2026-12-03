@@ -118,7 +118,7 @@ final class SessionEngine {
     private let clockMonitor: SessionClockMonitor
     private let tickInterval: Duration
     private let completionRetryCooldownSeconds: TimeInterval
-    private let restrictionEngine: RestrictionEngine?
+    let restrictionEngine: RestrictionEngine?
     private let integrityService: SessionIntegrityService?
     private let guardianService: GuardianAuthorizationService?
     private let auditLog: SecurityAuditLog?

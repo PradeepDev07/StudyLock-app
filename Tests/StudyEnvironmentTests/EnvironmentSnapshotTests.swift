@@ -14,9 +14,9 @@ final class EnvironmentSnapshotTests: XCTestCase {
         let container = try PersistenceContainer.makeContainer(inMemory: false, storeURL: storeURL)
         let repo = SwiftDataStudyEnvironmentRepository(modelContext: container.mainContext)
         let clock = MockClockSource(now: Date(timeIntervalSince1970: 1_700_000_000), continuousUptimeSeconds: 500, bootSessionID: "BOOT-1")
-        let browserVM = StudyBrowserViewModel()
+        let browserController = BrowserController()
         let restrictionEngine = RestrictionEngine(
-            browserViewModel: browserVM,
+            browserController: browserController,
             appRestrictionProvider: nil,
             recoveryStore: RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
         )
@@ -47,13 +47,15 @@ final class EnvironmentSnapshotTests: XCTestCase {
         // Active session snapshot & browser rules must remain pinned to the start-time snapshot.
         XCTAssertEqual(engine.activeEnvironmentSnapshot?.environmentName, "Algorithms")
         XCTAssertEqual(engine.activeEnvironmentSnapshot?.allowedWebsites.map(\.domain), ["leetcode.com"])
-        XCTAssertEqual(browserVM.allowedWebsites.map(\.domain), ["leetcode.com"])
+        XCTAssertEqual(browserController.allowedWebsites.map(\.domain), ["leetcode.com"])
+        XCTAssertTrue(browserController.isSessionSnapshotLocked)
+        XCTAssertEqual(browserController.sessionSnapshot, engine.activeEnvironmentSnapshot)
 
         // Simulate app restart recovery from persisted snapshot.
         let container2 = try PersistenceContainer.makeContainer(inMemory: false, storeURL: storeURL)
-        let browserVM2 = StudyBrowserViewModel()
+        let browserController2 = BrowserController()
         let restrictionEngine2 = RestrictionEngine(
-            browserViewModel: browserVM2,
+            browserController: browserController2,
             appRestrictionProvider: nil,
             recoveryStore: RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
         )
@@ -68,7 +70,9 @@ final class EnvironmentSnapshotTests: XCTestCase {
         if case .restoredActive = outcome {
             XCTAssertEqual(engine2.activeEnvironmentSnapshot?.environmentName, "Algorithms")
             XCTAssertEqual(engine2.activeEnvironmentSnapshot?.allowedWebsites.map(\.domain), ["leetcode.com"])
-            XCTAssertEqual(browserVM2.allowedWebsites.map(\.domain), ["leetcode.com"])
+            XCTAssertEqual(browserController2.allowedWebsites.map(\.domain), ["leetcode.com"])
+            XCTAssertTrue(browserController2.isSessionSnapshotLocked)
+            XCTAssertEqual(browserController2.sessionSnapshot, engine2.activeEnvironmentSnapshot)
         } else {
             XCTFail("Expected active session recovery with original snapshot, got \(outcome)")
         }

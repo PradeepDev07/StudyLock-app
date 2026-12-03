@@ -54,7 +54,7 @@ final class SessionIntegrityRecoveryAndWatchdogTests: XCTestCase {
         try guardian.completeSetupVerification(enteredRecoveryKey: recoveryKey)
 
         let restrictionEngine = RestrictionEngine(
-            browserViewModel: StudyBrowserViewModel(),
+            browserController: BrowserController(),
             appRestrictionProvider: nil,
             recoveryStore: recoveryStore,
             auditLog: auditLog
@@ -138,7 +138,7 @@ final class SessionIntegrityRecoveryAndWatchdogTests: XCTestCase {
         uncertainProvider.simulatedHealth = .degraded("Simulated missing helper")
 
         let restrictionEngine = RestrictionEngine(
-            browserViewModel: StudyBrowserViewModel(),
+            browserController: BrowserController(),
             appRestrictionProvider: nil,
             additionalProviders: [uncertainProvider],
             recoveryStore: RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("rs.json"), integrityService: integrity)

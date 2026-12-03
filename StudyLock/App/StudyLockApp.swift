@@ -64,9 +64,9 @@ struct StudyLockApp: App {
         let watchdogService = WatchdogService(auditLog: auditLog, initiallyEnabled: watchdogInitiallyEnabled)
         let themeManager = ThemeManager(initialPreference: initialAppearance)
 
-        let browserViewModel = StudyBrowserViewModel()
+        let browserController = BrowserController()
         let restrictionEngine = RestrictionEngine(
-            browserViewModel: browserViewModel,
+            browserController: browserController,
             recoveryStore: RestrictionRecoveryStore(integrityService: integrityService),
             auditLog: auditLog
         )
@@ -84,7 +84,7 @@ struct StudyLockApp: App {
         let appCoordinator = AppCoordinator(
             sessionEngine: engine,
             restrictionEngine: restrictionEngine,
-            browserViewModel: browserViewModel,
+            browserController: browserController,
             environmentRepository: environmentRepository,
             guardianService: guardianService,
             integrityService: integrityService,

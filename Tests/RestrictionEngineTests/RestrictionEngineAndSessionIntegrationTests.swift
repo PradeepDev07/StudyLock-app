@@ -160,7 +160,7 @@ final class RestrictionEngineAndSessionIntegrationTests: XCTestCase {
         container: ModelContainer,
         workspace: MockWorkspaceController,
         authManager: RestrictionAuthorizationManager,
-        browserVM: StudyBrowserViewModel,
+        browserController: BrowserController,
         restrictionEngine: RestrictionEngine,
         sessionEngine: SessionEngine,
         clock: MockClockSource
@@ -175,11 +175,11 @@ final class RestrictionEngineAndSessionIntegrationTests: XCTestCase {
         if authorized {
             authManager.grantAppGuardAuthorization()
         }
-        let browserVM = StudyBrowserViewModel()
+        let browserController = BrowserController()
         let appProvider = MacOSAppRestrictionProvider(workspace: workspace)
         let restrictionEngine = RestrictionEngine(
             authorizationManager: authManager,
-            browserViewModel: browserVM,
+            browserController: browserController,
             appRestrictionProvider: appProvider,
             additionalProviders: extraProvider.map { [$0] } ?? [],
             recoveryStore: RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json")),
@@ -193,7 +193,7 @@ final class RestrictionEngineAndSessionIntegrationTests: XCTestCase {
             tickInterval: .seconds(60),
             restrictionEngine: restrictionEngine
         )
-        return (container, workspace, authManager, browserVM, restrictionEngine, sessionEngine, clock)
+        return (container, workspace, authManager, browserController, restrictionEngine, sessionEngine, clock)
     }
 
     @MainActor

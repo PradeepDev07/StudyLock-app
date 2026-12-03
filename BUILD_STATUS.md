@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Current Phase** | Phase 5 — Accountability, Anti-Bypass, Recovery & Reliability Hardening (CI Build & Unit Tests Verified; Interactive macOS GUI & Hardware Verification Pending) |
+| **Current Phase** | Study Browser V2 rebuild in progress (macOS build, XCTest, packaging, and physical-Mac verification pending) |
 | **Target Platform** | macOS 15.0+ (`arm64` Apple Silicon; target user OS: macOS 26.6.2) |
 | **CI Runner** | GitHub Actions `macos-26` (`macos-26-arm64`, OS `26.7.2` Build `25G332`) |
 | **Toolchain Verified** | `Xcode 26.6`, `Apple Swift 6.3.3` (`Swift 6.0` mode, strict concurrency), `XcodeGen 2.48.0`, SDK `MacOSX26.5` |
@@ -15,7 +15,7 @@
 - **Project Scaffolding & CI:** `XcodeGen` (`project.yml`) generates `StudyLock` and `StudyLockTests`; GitHub Actions `macos-26` builds, unit-tests, ad-hoc signs (`codesign --verify --strict`), and packages `StudyLock-arm64.zip` + `.sha256`.
 - **Study Environments (`StudyEnvironmentRepository` / `ApplicationCatalogService`):** SwiftData-backed environment CRUD, rename, duplicate, delete with last-environment protection, default environment tracking, installed macOS app discovery, `NSOpenPanel` picker, LaunchServices relocation/missing bundle validation, and duplicate/self guards.
 - **Website Normalization & Matching (`WebsiteNormalization` / `WebsiteAllowlistMatcher`):** IDN/Punycode normalization, IPv4/IPv6 rejection, scheme/userinfo checks, and strict DNS label-boundary matching.
-- **Controlled Study Browser (`StudyBrowserViewModel` / `StudyBrowserNavigationPolicy`):** `WKWebView` with strict allowlist navigation, redirect/subframe/popup blocking, and safe blocked-navigation UI.
+- **Study Browser V2 (`BrowserController` / `BrowserNavigationValidator`):** New controller-owned `WKWebView` lifecycle and snapshot-aware navigation policy are implemented locally; this rebuild has not yet been compiled or tested on macOS.
 - **Restriction Engine & Session Lifecycle (`RestrictionEngine` / `SessionEngine`):** Capability inspection, explicit App Guard consent, configurable policies, `RestrictionStateMachine` (including `.uncertain`), transactional activation/rollback, idempotent deactivation, sleep/wake/restart recovery, and signed `active_session.json` v3 / `restriction_state.json` v2 stores.
 - **Phase 5 — Guardian Authorization & Keychain (`GuardianAuthorizationService` / `PasswordHasher` / `LegacyMacOSKeychainStore`):** Centralized Guardian service, PBKDF2-HMAC-SHA256 (`310,000` iterations, 32-byte salt, constant-time verify), legacy macOS Keychain storage compatible with ad-hoc CI builds, password change, removal (blocked during active lock), and early-cancel / quit / App Guard revocation enforcement.
 - **Phase 5 — Recovery Key System (`RecoveryKeyGenerator`):** 24-character (120-bit entropy) Base32 Crockford-like recovery key, one-time presentation, save confirmation, mandatory re-entry check, recovery-based password reset, and key regeneration.

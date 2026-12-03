@@ -77,6 +77,7 @@ final class RestrictionEngine {
     private(set) var recoveryNotice: String?
 
     let authorizationManager: RestrictionAuthorizationManager
+    let browserController: BrowserController
     let browserProvider: BrowserRestrictionProvider
     let appRestrictionProvider: MacOSAppRestrictionProvider?
 
@@ -89,7 +90,7 @@ final class RestrictionEngine {
 
     init(
         authorizationManager: RestrictionAuthorizationManager = RestrictionAuthorizationManager(),
-        browserViewModel: StudyBrowserViewModel = StudyBrowserViewModel(),
+        browserController: BrowserController = BrowserController(),
         appRestrictionProvider: MacOSAppRestrictionProvider? = MacOSAppRestrictionProvider(),
         additionalProviders: [any RestrictionProvider] = [],
         recoveryStore: any RestrictionRecoveryStoring = RestrictionRecoveryStore(),
@@ -97,7 +98,8 @@ final class RestrictionEngine {
         auditLog: SecurityAuditLog? = nil
     ) {
         self.authorizationManager = authorizationManager
-        self.browserProvider = BrowserRestrictionProvider(browserViewModel: browserViewModel)
+        self.browserController = browserController
+        self.browserProvider = BrowserRestrictionProvider(browserController: browserController)
         self.appRestrictionProvider = appRestrictionProvider
         self.additionalProviders = additionalProviders
         self.recoveryStore = recoveryStore
@@ -188,6 +190,7 @@ final class RestrictionEngine {
                 _ = try stateMachine.transition(to: .active, reason: "Session running without active restrictions")
                 try persistState(sessionID: sessionID, snapshot: snapshot, activeProviderIDs: [])
                 activeSessionID = sessionID
+                browserProvider.applySessionSnapshot(snapshot)
                 return .activated(buildStatusSummary(for: policy))
             } catch {
                 stateMachine = RestrictionStateMachine(initialState: .failed)
@@ -252,6 +255,7 @@ final class RestrictionEngine {
             _ = try stateMachine.transition(to: .active, reason: "Supported restrictions active")
             activeSnapshot = snapshot
             activeSessionID = sessionID
+            browserProvider.applySessionSnapshot(snapshot)
             blockedAppEvents = []
             return .activated(buildStatusSummary(for: policy))
         } catch {
