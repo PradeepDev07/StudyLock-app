@@ -347,30 +347,23 @@ final class BrowserV2Tests: XCTestCase {
         )
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
         host.layoutSubtreeIfNeeded()
 
         let title = "StudyLock Browser V2 Local Page"
-        let titleUpdated = expectation(description: "BrowserController receives the WebKit page title")
-        withObservationTracking {
-            _ = controller.pageTitle
-        } onChange: {
-            Task { @MainActor in
-                if controller.pageTitle == title {
-                    titleUpdated.fulfill()
-                }
-            }
-        }
-
         let webView = controller.createWebView()
         webView.loadHTMLString(
             "<html><head><title>\(title)</title></head><body>Browser integration</body></html>",
             baseURL: URL(string: "https://github.com/")
         )
-        await fulfillment(of: [titleUpdated], timeout: 10)
+
+        let deadline = Date().addingTimeInterval(10)
+        while controller.pageTitle != title, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
 
         XCTAssertEqual(webView.title, title)
         XCTAssertEqual(controller.pageTitle, title)
         XCTAssertTrue(controller.isWebViewAttached)
-        window.orderOut(nil)
     }
 }
