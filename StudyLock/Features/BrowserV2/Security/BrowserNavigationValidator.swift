@@ -3,7 +3,7 @@ import Foundation
 enum BrowserNavigationDecision: Equatable, Sendable {
     case allow
     case allowInCurrentTab(URL)
-    case block(reason: WebsiteBlockReason, blockedURLString: String, isMainFrame: Bool)
+    case block(reason: WebsiteBlockReason, urlString: String, isMainFrame: Bool)
 
     var isAllowed: Bool {
         switch self {
@@ -18,20 +18,15 @@ enum BrowserAddressInputResult: Equatable, Sendable {
     case blocked(reason: WebsiteBlockReason, rawInput: String)
 }
 
-/// Pure, side-effect-free navigation policy evaluator for StudyLock's controlled browser.
-enum StudyBrowserNavigationPolicy {
+enum BrowserNavigationValidator {
     private static let allowedSchemes: Set<String> = ["http", "https"]
     private static let internalSubframeSchemes: Set<String> = ["about", "blob"]
 
-    /// Parses user input from the browser address bar without permitting unsafe schemes.
     static func parseAddressBarInput(_ rawInput: String) -> BrowserAddressInputResult {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
             return .blocked(reason: .invalidURL, rawInput: rawInput)
-        }
-
-        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
-            return .blocked(reason: .invalidURL, rawInput: trimmed)
         }
 
         if let schemeRange = trimmed.range(of: "://") {
@@ -39,29 +34,26 @@ enum StudyBrowserNavigationPolicy {
             guard allowedSchemes.contains(scheme) else {
                 return .blocked(reason: .unsupportedScheme(scheme), rawInput: trimmed)
             }
-            guard let url = URL(string: trimmed) else {
+            guard let url = URL(string: trimmed), url.host != nil else {
                 return .blocked(reason: .invalidURL, rawInput: trimmed)
             }
             return .loadableURL(url)
         }
 
-        // Catch `javascript:...`, `data:...`, `file:...`, `mailto:...` without `://`.
         if let colonIndex = trimmed.firstIndex(of: ":") {
             let beforeColon = String(trimmed[..<colonIndex])
-            let afterColon = String(trimmed[trimmed.index(after: colonIndex)...])
+            let afterColon = trimmed[trimmed.index(after: colonIndex)...]
             let portPrefix = afterColon.prefix(while: { $0.isNumber })
             let charAfterPort = afterColon.dropFirst(portPrefix.count).first
-            let looksLikeHostPort = !beforeColon.isEmpty
-                && beforeColon.contains(".")
+            let looksLikeHostPort = beforeColon.contains(".")
                 && !portPrefix.isEmpty
                 && (charAfterPort == nil || charAfterPort == "/" || charAfterPort == "?" || charAfterPort == "#")
-
             if !looksLikeHostPort {
                 return .blocked(reason: .unsupportedScheme(beforeColon.lowercased()), rawInput: trimmed)
             }
         }
 
-        guard let url = URL(string: "https://\(trimmed)") else {
+        guard let url = URL(string: "https://\(trimmed)"), url.host != nil else {
             return .blocked(reason: .invalidURL, rawInput: trimmed)
         }
         return .loadableURL(url)
@@ -75,53 +67,59 @@ enum StudyBrowserNavigationPolicy {
         allowedWebsites: [AllowedWebsiteEntry],
         browserSettings: BrowserSettings
     ) -> BrowserNavigationDecision {
-        guard let url else {
-            return .block(reason: .invalidURL, blockedURLString: "", isMainFrame: isForMainFrame)
+        guard let url,
+              let scheme = url.scheme?.lowercased(),
+              !scheme.isEmpty else {
+            return .block(reason: .invalidURL, urlString: url?.absoluteString ?? "", isMainFrame: isForMainFrame)
         }
 
-        let scheme = url.scheme?.lowercased() ?? ""
         if !isForMainFrame && !isNewWindowRequest && internalSubframeSchemes.contains(scheme) {
             if scheme == "blob" {
                 return .allow
             }
-            let lowerAbs = url.absoluteString.lowercased()
-            if lowerAbs == "about:blank" || lowerAbs == "about:srcdoc" {
+            let value = url.absoluteString.lowercased()
+            if value == "about:blank" || value == "about:srcdoc" {
                 return .allow
             }
         }
 
         guard allowedSchemes.contains(scheme) else {
             return .block(
-                reason: .unsupportedScheme(scheme.isEmpty ? "(missing)" : scheme),
-                blockedURLString: url.absoluteString,
+                reason: .unsupportedScheme(scheme),
+                urlString: url.absoluteString,
                 isMainFrame: isForMainFrame
             )
+        }
+        guard url.host != nil else {
+            return .block(reason: .invalidURL, urlString: url.absoluteString, isMainFrame: isForMainFrame)
         }
 
         if !isEnforcingAllowlist {
             if isNewWindowRequest {
                 return browserSettings.openPopupsInCurrentTab
                     ? .allowInCurrentTab(url)
-                    : .block(reason: .invalidURL, blockedURLString: url.absoluteString, isMainFrame: isForMainFrame)
+                    : .block(reason: .invalidURL, urlString: url.absoluteString, isMainFrame: isForMainFrame)
             }
             return .allow
         }
 
-        let matchDecision = WebsiteAllowlistMatcher.evaluate(url: url, against: allowedWebsites)
-        switch matchDecision {
+        switch WebsiteAllowlistMatcher.evaluate(url: url, against: allowedWebsites) {
         case .allowed:
             if isNewWindowRequest {
                 return browserSettings.openPopupsInCurrentTab
                     ? .allowInCurrentTab(url)
-                    : .block(reason: .hostNotAllowlisted(host: url.host ?? url.absoluteString), blockedURLString: url.absoluteString, isMainFrame: isForMainFrame)
+                    : .block(
+                        reason: .hostNotAllowlisted(host: url.host ?? url.absoluteString),
+                        urlString: url.absoluteString,
+                        isMainFrame: isForMainFrame
+                    )
             }
             return .allow
-
         case let .blocked(reason):
             if !isForMainFrame && !browserSettings.blockDisallowedSubframes {
                 return .allow
             }
-            return .block(reason: reason, blockedURLString: url.absoluteString, isMainFrame: isForMainFrame)
+            return .block(reason: reason, urlString: url.absoluteString, isMainFrame: isForMainFrame)
         }
     }
 }

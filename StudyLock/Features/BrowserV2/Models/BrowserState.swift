@@ -1,0 +1,52 @@
+import Foundation
+
+enum BrowserNavigationState: Equatable, Sendable {
+    case idle
+    case loading
+    case loaded
+    case failed
+}
+
+struct BrowserError: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case blocked(WebsiteBlockReason)
+        case navigationFailure
+    }
+
+    let kind: Kind
+    let urlString: String
+    let message: String
+    let environmentName: String?
+
+    var isBlocked: Bool {
+        if case .blocked = kind { true } else { false }
+    }
+}
+
+struct BrowserState: Equatable {
+    var addressBarText = ""
+    var currentURL: URL?
+    var lastCommittedURL: URL?
+    var pendingURL: URL?
+    var lastFailedURL: URL?
+    var pageTitle = ""
+    var navigationState: BrowserNavigationState = .idle
+    var estimatedProgress = 0.0
+    var canGoBack = false
+    var canGoForward = false
+    var blockedSubframeCount = 0
+    var isHTMLFullscreenActive = false
+    var error: BrowserError?
+
+    var isLoading: Bool {
+        navigationState == .loading
+    }
+}
+
+struct BrowserTab: Equatable, Identifiable {
+    let id: UUID
+
+    init(id: UUID = UUID()) {
+        self.id = id
+    }
+}

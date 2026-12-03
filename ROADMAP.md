@@ -30,7 +30,8 @@
 - [x] Implement `StudyEnvironmentConfiguration`, `StudyEnvironmentRepository`, starter seeding, and full CRUD/validation
 - [x] Implement `ApplicationCatalogService` (installed app discovery, `NSOpenPanel` picker, LaunchServices relocation/missing checks, duplicate/self guards)
 - [x] Implement `WebsiteNormalization` (IDN/Punycode, IP classification, userinfo/scheme checks) & `WebsiteAllowlistMatcher` (DNS label-boundary matching)
-- [x] Implement controlled `WKWebView` browser (`StudyBrowserNavigationPolicy`, `StudyBrowserViewModel`, `StudyBrowserView`) with redirect, subframe, popup, scheme, and blocked-screen handling
+- [x] Remove legacy browser model, WebKit bridge, navigation policy, and view
+- [ ] Rebuild Study Browser with Browser V2's single controller-owned WebKit lifecycle, session-snapshot policy, and focused regression tests; macOS build and physical-Mac validation pending
 - [x] Implement versioned immutable `EnvironmentSnapshot` & `ActiveSessionSnapshotStore` v2 migration
 - [x] Add comprehensive environment, website matching, snapshot, and browser unit tests
 

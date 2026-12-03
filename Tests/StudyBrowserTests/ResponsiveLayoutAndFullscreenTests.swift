@@ -1,8 +1,16 @@
+import AppKit
 import SwiftData
 import SwiftUI
 import WebKit
 import XCTest
 @testable import StudyLock
+
+@MainActor
+private final class NonLoadingWKWebView: WKWebView {
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        nil
+    }
+}
 
 final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
     @MainActor
@@ -16,9 +24,11 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
             fileURL: tempDir.appendingPathComponent("audit.json")
         )
         let container = try PersistenceContainer.makeContainer(inMemory: true)
-        let browserViewModel = StudyBrowserViewModel()
+        let browserController = BrowserController {
+            NonLoadingWKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        }
         let restrictionEngine = RestrictionEngine(
-            browserViewModel: browserViewModel,
+            browserController: browserController,
             appRestrictionProvider: nil,
             recoveryStore: RestrictionRecoveryStore(
                 fileURL: tempDir.appendingPathComponent("restriction.json"),
@@ -41,7 +51,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         return AppCoordinator(
             sessionEngine: engine,
             restrictionEngine: restrictionEngine,
-            browserViewModel: browserViewModel,
+            browserController: browserController,
             integrityService: integrity,
             auditLog: auditLog
         )
@@ -100,24 +110,29 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let coordinator = try makeCoordinator(tempDir: tempDir)
-        let browser = coordinator.browserViewModel
+        let browser = coordinator.browserController
 
         // Same WKWebView instance retained across repeated mounts & element fullscreen enabled
-        let firstView = browser.resolveOrCreateWebView()
-        let secondView = browser.resolveOrCreateWebView()
+        let firstView = browser.createWebView()
+        let secondView = browser.createWebView()
         XCTAssertTrue(firstView === secondView)
         XCTAssertTrue(firstView.configuration.preferences.isElementFullscreenEnabled)
 
-        browser.updateConfiguration(
-            allowedWebsites: [AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains)],
-            browserSettings: BrowserSettings(),
-            isEnforcingAllowlist: true,
-            scopeName: "Programming Study",
-            isSessionSnapshotLocked: true
+        browser.applySessionSnapshot(
+            EnvironmentSnapshot(
+                environmentName: "Programming Study",
+                allowedApplications: [],
+                allowedWebsites: [AllowedWebsiteEntry(domain: "github.com", subdomainPolicy: .includeSubdomains)],
+                restrictionPolicy: .browserFocusedStudy,
+                browserSettings: BrowserSettings(),
+                capabilitiesAtCapture: []
+            )
         )
 
         let allowedURL = try XCTUnwrap(URL(string: "https://github.com/apple"))
-        browser.load(url: allowedURL)
+        browser.navigate(to: allowedURL)
+        browser.handleNavigationCommitted(nil, url: allowedURL)
+        browser.handleNavigationFinished(nil, url: allowedURL)
         XCTAssertEqual(browser.currentURL, allowedURL)
         XCTAssertEqual(browser.addressBarText, allowedURL.absoluteString)
         XCTAssertNil(browser.blockedState)
@@ -125,12 +140,12 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         // Enter & exit immersive mode -> URL, instance, and allowlist stay intact
         coordinator.toggleBrowserImmersive()
         XCTAssertTrue(coordinator.isBrowserImmersive)
-        XCTAssertTrue(browser.resolveOrCreateWebView() === firstView)
+        XCTAssertTrue(browser.createWebView() === firstView)
         XCTAssertEqual(browser.currentURL, allowedURL)
         XCTAssertTrue(browser.isEnforcingAllowlist)
 
         // Disallowed URL remains blocked during immersive mode
-        browser.load(url: try XCTUnwrap(URL(string: "https://youtube.com")))
+        browser.navigate(to: try XCTUnwrap(URL(string: "https://youtube.com")))
         XCTAssertNotNil(browser.blockedState)
         browser.returnToStudy()
         XCTAssertNil(browser.blockedState)
@@ -144,7 +159,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(browser.currentURL, allowedURL)
         coordinator.navigate(to: .browser)
         XCTAssertEqual(browser.currentURL, allowedURL)
-        XCTAssertTrue(browser.resolveOrCreateWebView() === firstView)
+        XCTAssertTrue(browser.createWebView() === firstView)
         XCTAssertTrue(browser.isEnforcingAllowlist)
 
         // HTML fullscreen state tracking
@@ -237,7 +252,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let coordinator = try makeCoordinator(tempDir: tempDir)
-        let webView = coordinator.browserViewModel.resolveOrCreateWebView()
+        let webView = coordinator.browserController.createWebView()
 
         coordinator.selectedSection = .browser
         coordinator.handleSectionSelectionChanged(to: .browser)
@@ -249,7 +264,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertFalse(coordinator.isBrowserImmersive)
         XCTAssertEqual(coordinator.selectedSection, .browser)
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
-        XCTAssertTrue(coordinator.browserViewModel.resolveOrCreateWebView() === webView)
+        XCTAssertTrue(coordinator.browserController.createWebView() === webView)
 
         // Enter Mode A (Browser Immersive) while inside Native Fullscreen
         coordinator.enterBrowserImmersive()
@@ -258,13 +273,13 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(coordinator.sidebarColumnState, .collapsed)
 
         // Mode C: HTML video fullscreen toggles independently inside Modes A + B
-        coordinator.browserViewModel.handleHTMLFullscreenStateChange(.inFullscreen)
-        XCTAssertTrue(coordinator.browserViewModel.isHTMLFullscreenActive)
+        coordinator.browserController.handleHTMLFullscreenStateChange(.inFullscreen)
+        XCTAssertTrue(coordinator.browserController.isHTMLFullscreenActive)
         XCTAssertTrue(coordinator.isBrowserImmersive)
         XCTAssertTrue(coordinator.isNativeFullscreen)
 
-        coordinator.browserViewModel.handleHTMLFullscreenStateChange(.notInFullscreen)
-        XCTAssertFalse(coordinator.browserViewModel.isHTMLFullscreenActive)
+        coordinator.browserController.handleHTMLFullscreenStateChange(.notInFullscreen)
+        XCTAssertFalse(coordinator.browserController.isHTMLFullscreenActive)
         XCTAssertTrue(coordinator.isBrowserImmersive)
         XCTAssertTrue(coordinator.isNativeFullscreen)
 
@@ -278,7 +293,7 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         coordinator.exitBrowserImmersive(restoreSidebar: true)
         XCTAssertFalse(coordinator.isBrowserImmersive)
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
-        XCTAssertTrue(coordinator.browserViewModel.resolveOrCreateWebView() === webView)
+        XCTAssertTrue(coordinator.browserController.createWebView() === webView)
     }
 
     @MainActor
@@ -357,6 +372,6 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertEqual(coordinator.selectedSection, .browser)
         XCTAssertEqual(coordinator.sidebarColumnState, .expanded)
         XCTAssertFalse(coordinator.isBrowserImmersive)
-        XCTAssertFalse(coordinator.browserViewModel.isEnforcingAllowlist)
+        XCTAssertFalse(coordinator.browserController.isEnforcingAllowlist)
     }
 }

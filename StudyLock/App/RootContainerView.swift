@@ -286,7 +286,7 @@ struct RootContainerView: View {
                 PresetsOverviewView(coordinator: coordinator)
             }
         case .browser:
-            StudyBrowserView(coordinator: coordinator)
+            StudyBrowserRootView(coordinator: coordinator, browser: coordinator.browserController)
         case .history:
             StudyLockScrollPage {
                 HistoryView()

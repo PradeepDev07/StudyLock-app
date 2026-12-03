@@ -117,7 +117,7 @@ final class GuardianUnlockDeactivationTests: XCTestCase {
         )
         authManager.grantAppGuardAuthorization()
 
-        let browserVM = StudyBrowserViewModel()
+        let browserController = BrowserController()
         let appProvider = MacOSAppRestrictionProvider(workspace: workspace)
         let recoveryStore = RestrictionRecoveryStore(
             fileURL: tempDir.appendingPathComponent("restriction_state.json"),
@@ -125,7 +125,7 @@ final class GuardianUnlockDeactivationTests: XCTestCase {
         )
         let restrictionEngine = RestrictionEngine(
             authorizationManager: authManager,
-            browserViewModel: browserVM,
+            browserController: browserController,
             appRestrictionProvider: appProvider,
             recoveryStore: recoveryStore,
             probe: probe,
@@ -161,7 +161,7 @@ final class GuardianUnlockDeactivationTests: XCTestCase {
         let coordinator = AppCoordinator(
             sessionEngine: sessionEngine,
             restrictionEngine: restrictionEngine,
-            browserViewModel: browserVM,
+            browserController: browserController,
             guardianService: guardian,
             integrityService: integrity,
             auditLog: auditLog,

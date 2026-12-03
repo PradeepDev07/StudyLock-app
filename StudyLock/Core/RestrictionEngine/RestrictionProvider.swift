@@ -356,10 +356,10 @@ final class BrowserRestrictionProvider: RestrictionProvider {
     let providerID = "study_browser_allowlist"
     private(set) var isActive: Bool = false
 
-    private let browserViewModel: StudyBrowserViewModel
+    private let browserController: BrowserController
 
-    init(browserViewModel: StudyBrowserViewModel) {
-        self.browserViewModel = browserViewModel
+    init(browserController: BrowserController) {
+        self.browserController = browserController
     }
 
     func isApplicable(for policy: RestrictionPolicy) -> Bool {
@@ -367,13 +367,7 @@ final class BrowserRestrictionProvider: RestrictionProvider {
     }
 
     func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
-        browserViewModel.updateConfiguration(
-            allowedWebsites: snapshot.allowedWebsites,
-            browserSettings: snapshot.browserSettings,
-            isEnforcingAllowlist: snapshot.restrictionPolicy.enforceBrowserAllowlist,
-            scopeName: snapshot.environmentName,
-            isSessionSnapshotLocked: true
-        )
+        browserController.applySessionSnapshot(snapshot)
         isActive = true
         return ProviderActivationResult(
             providerID: providerID,
@@ -383,18 +377,8 @@ final class BrowserRestrictionProvider: RestrictionProvider {
     }
 
     func deactivate() throws {
-        let shouldClearData = browserViewModel.browserSettings.clearWebsiteDataOnSessionEnd
         isActive = false
-        browserViewModel.updateConfiguration(
-            allowedWebsites: browserViewModel.allowedWebsites,
-            browserSettings: browserViewModel.browserSettings,
-            isEnforcingAllowlist: false,
-            scopeName: "Open Browser",
-            isSessionSnapshotLocked: false
-        )
-        if shouldClearData {
-            browserViewModel.resetBrowserState(clearWebsiteData: true)
-        }
+        browserController.endSession()
     }
 
     func healthStatus() -> ProviderHealthStatus {
