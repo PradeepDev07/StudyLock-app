@@ -235,8 +235,7 @@ final class StudyBrowserViewModel {
 
     func reload() {
         navigationErrorMessage = nil
-        if let retryURL = lastFailedURL,
-           webView?.url == nil || webView?.url != retryURL {
+        if let retryURL = lastFailedURL {
             load(url: retryURL)
             return
         }
@@ -244,7 +243,8 @@ final class StudyBrowserViewModel {
             load(url: currentURL)
             return
         }
-        if let webView, webView.url != nil {
+        if let webView, let activeURL = webView.url {
+            pendingURL = activeURL
             if let navigation = webView.reload() {
                 activeMainNavigationID = ObjectIdentifier(navigation)
             }

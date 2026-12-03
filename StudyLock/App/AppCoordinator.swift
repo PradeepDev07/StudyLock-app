@@ -293,19 +293,19 @@ final class AppCoordinator {
         isBrowserImmersive: Bool,
         currentState: SidebarColumnState
     ) -> SidebarColumnState? {
-        switch visibility {
-        case .detailOnly:
+        if visibility == .detailOnly {
             return .collapsed
-        case .all, .doubleColumn:
-            return .expanded
-        case .automatic:
+        }
+        if visibility == .automatic {
             if isBrowserImmersive && currentState == .collapsed {
                 return nil
             }
             return currentState
-        default:
-            return currentState
         }
+        if visibility == .all {
+            return .expanded
+        }
+        return currentState
     }
 
     func toggleSidebarVisibility() {
