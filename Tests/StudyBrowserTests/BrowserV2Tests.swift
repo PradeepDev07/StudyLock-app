@@ -334,6 +334,10 @@ final class BrowserV2Tests: XCTestCase {
 
     @MainActor
     func testRealWebKitLoadsLocalPageAndPublishesItsTitle() async throws {
+        guard ProcessInfo.processInfo.environment["STUDYLOCK_RUN_WEBKIT_INTEGRATION_TESTS"] == "1" else {
+            throw XCTSkip("Set STUDYLOCK_RUN_WEBKIT_INTEGRATION_TESTS=1 to run the real WebKit integration test.")
+        }
+
         let controller = BrowserController()
         let host = NSHostingView(
             rootView: BrowserWebViewContainer(controller: controller)
