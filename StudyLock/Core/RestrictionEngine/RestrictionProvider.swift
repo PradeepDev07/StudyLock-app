@@ -366,8 +366,12 @@ final class BrowserRestrictionProvider: RestrictionProvider {
         policy.enforceBrowserAllowlist
     }
 
-    func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
+    func applySessionSnapshot(_ snapshot: EnvironmentSnapshot) {
         browserController.applySessionSnapshot(snapshot)
+    }
+
+    func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
+        applySessionSnapshot(snapshot)
         isActive = true
         return ProviderActivationResult(
             providerID: providerID,
