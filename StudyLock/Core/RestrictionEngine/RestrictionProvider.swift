@@ -332,10 +332,22 @@ enum ProviderHealthStatus: Equatable, Sendable {
 protocol RestrictionProvider: AnyObject {
     var providerID: String { get }
     var isActive: Bool { get }
+    var hasResidualEnforcementState: Bool { get }
+    var residualEnforcementDetails: [String] { get }
     func isApplicable(for policy: RestrictionPolicy) -> Bool
     func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult
     func deactivate() throws
     func healthStatus() -> ProviderHealthStatus
+}
+
+extension RestrictionProvider {
+    var hasResidualEnforcementState: Bool {
+        isActive
+    }
+
+    var residualEnforcementDetails: [String] {
+        isActive ? ["Provider enforcement remains active."] : []
+    }
 }
 
 /// Real restriction provider enforcing website allowlists inside StudyLock's WKWebView browser.
@@ -394,20 +406,82 @@ final class BrowserRestrictionProvider: RestrictionProvider {
 @MainActor
 final class MacOSAppRestrictionProvider: RestrictionProvider {
     private static let logger = Logger(subsystem: "com.studylock.app", category: "MacOSAppRestrictionProvider")
+    private static let kioskPresentationOptions: NSApplication.PresentationOptions = [
+        .hideDock,
+        .disableProcessSwitching,
+        .disableForceQuit
+    ]
 
     let providerID = "macos_nsworkspace_app_guard"
-    private(set) var isActive: Bool = false
+    private(set) var lifecycleState: LifecycleState = .inactive
     private(set) var isKioskPresentationEngaged: Bool = false
-    private(set) var isDeactivating: Bool = false
 
     var onBlockedAppEvent: (@MainActor (BlockedAppEvent) -> Void)?
 
     private let workspace: any WorkspaceControlling
     private var activeSnapshot: EnvironmentSnapshot?
     private var activeActivationToken: UUID?
+    private var originalPresentationOptions: NSApplication.PresentationOptions?
+    private var studyLockAddedPresentationOptions: NSApplication.PresentationOptions = []
+
+    enum LifecycleState: String, Sendable {
+        case inactive
+        case activating
+        case active
+        case deactivating
+        case cleanupFailed
+    }
+
+    var isActive: Bool {
+        lifecycleState == .activating || lifecycleState == .active
+    }
+
+    var isDeactivating: Bool {
+        lifecycleState == .deactivating
+    }
 
     var hasResidualEnforcementState: Bool {
-        isActive || isKioskPresentationEngaged || workspace.isObserving || !workspace.currentPresentationOptions.isEmpty
+        lifecycleState != .inactive
+            || workspace.isObserving
+            || isKioskPresentationEngaged
+            || !presentationEnforcementDetails.isEmpty
+    }
+
+    var residualEnforcementDetails: [String] {
+        var details = activeEnforcementDetails
+        if lifecycleState != .inactive && details.isEmpty {
+            details.append("App Guard cleanup is unverified (state: \(lifecycleState.rawValue)).")
+        }
+        return details
+    }
+
+    private var activeEnforcementDetails: [String] {
+        var details: [String] = []
+        if workspace.isObserving {
+            details.append("NSWorkspace launch/activation observers remain registered.")
+        }
+        details.append(contentsOf: presentationEnforcementDetails)
+        return details
+    }
+
+    private var presentationEnforcementDetails: [String] {
+        var details: [String] = []
+        let presentationOptions = workspace.currentPresentationOptions
+        let remainingStudyLockOptions = presentationOptions.intersection(studyLockAddedPresentationOptions)
+        if !remainingStudyLockOptions.isEmpty {
+            details.append(
+                "StudyLock-added NSApplication presentation options remain active: \(Self.describe(remainingStudyLockOptions))."
+            )
+        }
+        if let originalPresentationOptions {
+            let missingOriginalOptions = originalPresentationOptions.subtracting(presentationOptions)
+            if !missingOriginalOptions.isEmpty {
+                details.append(
+                    "Original NSApplication presentation options were not restored: \(Self.describe(missingOriginalOptions))."
+                )
+            }
+        }
+        return details
     }
 
     init(workspace: any WorkspaceControlling = LiveWorkspaceController()) {
@@ -419,11 +493,21 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
     }
 
     func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
+        guard lifecycleState == .inactive, !hasResidualEnforcementState else {
+            let detail = residualEnforcementDetails.joined(separator: " ")
+            throw RestrictionEngineError.activationFailed(
+                "Cannot activate App Guard while previous enforcement remains: \(detail)"
+            )
+        }
+
         let token = UUID()
+        originalPresentationOptions = snapshot.restrictionPolicy.enableForegroundKioskOptions
+            ? workspace.currentPresentationOptions
+            : nil
+        studyLockAddedPresentationOptions = []
         activeActivationToken = token
         activeSnapshot = snapshot
-        isDeactivating = false
-        isActive = true
+        lifecycleState = .activating
 
         Self.logger.info("[UnlockTrace] op=appGuardActivate provider=\(self.providerID, privacy: .public) snapshot=\(snapshot.environmentName, privacy: .public) token=\(token.uuidString, privacy: .public)")
 
@@ -442,6 +526,7 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
         }
 
         try syncForegroundKioskPresentation()
+        lifecycleState = .active
 
         return ProviderActivationResult(
             providerID: providerID,
@@ -454,24 +539,35 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
         let wasActive = isActive
         let wasObserving = workspace.isObserving
         let wasKiosk = isKioskPresentationEngaged
-        isDeactivating = true
-        defer { isDeactivating = false }
+        let presentationOptionsBeforeCleanup = workspace.currentPresentationOptions
+        lifecycleState = .deactivating
 
         activeActivationToken = nil
         activeSnapshot = nil
-        isActive = false
         workspace.stopObserving()
 
+        var failures: [String] = []
+
         do {
-            if wasKiosk || !workspace.currentPresentationOptions.isEmpty {
-                try workspace.setPresentationOptions([])
-            }
-            isKioskPresentationEngaged = false
-            Self.logger.info("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) prevActive=\(wasActive, privacy: .public) prevObserving=\(wasObserving, privacy: .public) prevKiosk=\(wasKiosk, privacy: .public) nowObserving=\(self.workspace.isObserving, privacy: .public) result=deactivated")
+            try restoreOriginalPresentationOptions()
         } catch {
-            Self.logger.error("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) result=failed error=\(error.localizedDescription, privacy: .public)")
-            throw error
+            failures.append(error.localizedDescription)
         }
+
+        let presentationOptionsAfterCleanup = workspace.currentPresentationOptions
+        failures.append(contentsOf: activeEnforcementDetails.filter { detail in
+            !failures.contains(where: { $0 == detail })
+        })
+
+        guard failures.isEmpty else {
+            lifecycleState = .cleanupFailed
+            let detail = failures.joined(separator: " ")
+            Self.logger.error("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) result=failed observersBefore=\(wasObserving, privacy: .public) observersAfter=\(self.workspace.isObserving, privacy: .public) presentationOptionsBefore=\(presentationOptionsBeforeCleanup.rawValue, privacy: .public) presentationOptionsAfter=\(presentationOptionsAfterCleanup.rawValue, privacy: .public) detail=\(detail, privacy: .public)")
+            throw RestrictionEngineError.deactivationFailed(detail)
+        }
+
+        lifecycleState = .inactive
+        Self.logger.info("[UnlockTrace] op=appGuardDeactivate provider=\(self.providerID, privacy: .public) prevActive=\(wasActive, privacy: .public) prevObserving=\(wasObserving, privacy: .public) nowObserving=\(self.workspace.isObserving, privacy: .public) prevKiosk=\(wasKiosk, privacy: .public) presentationOptionsBefore=\(presentationOptionsBeforeCleanup.rawValue, privacy: .public) presentationOptionsAfter=\(presentationOptionsAfterCleanup.rawValue, privacy: .public) result=deactivated")
     }
 
     func healthStatus() -> ProviderHealthStatus {
@@ -486,26 +582,92 @@ final class MacOSAppRestrictionProvider: RestrictionProvider {
 
     func syncForegroundKioskPresentation() throws {
         guard isActive, !isDeactivating, let snapshot = activeSnapshot else {
-            if isKioskPresentationEngaged || !workspace.currentPresentationOptions.isEmpty {
-                try workspace.setPresentationOptions([])
-                isKioskPresentationEngaged = false
+            if originalPresentationOptions != nil {
+                try restoreOriginalPresentationOptions()
             }
             return
         }
 
         if snapshot.restrictionPolicy.enableForegroundKioskOptions && workspace.isSelfActive {
-            // .hideDock is mandatory whenever .disableProcessSwitching or .disableForceQuit is set.
-            let options: NSApplication.PresentationOptions = [
-                .hideDock,
-                .disableProcessSwitching,
-                .disableForceQuit
-            ]
-            try workspace.setPresentationOptions(options)
-            isKioskPresentationEngaged = true
+            try applyKioskPresentationOptions()
         } else if isKioskPresentationEngaged {
-            try workspace.setPresentationOptions([])
-            isKioskPresentationEngaged = false
+            try restoreOriginalPresentationOptions()
         }
+    }
+
+    private func applyKioskPresentationOptions() throws {
+        let original = originalPresentationOptions ?? workspace.currentPresentationOptions
+        originalPresentationOptions = original
+
+        studyLockAddedPresentationOptions = Self.kioskPresentationOptions.subtracting(original)
+        isKioskPresentationEngaged = true
+        var desired = workspace.currentPresentationOptions
+        desired.formUnion(original)
+        desired.formUnion(Self.kioskPresentationOptions)
+        if desired != workspace.currentPresentationOptions {
+            try workspace.setPresentationOptions(desired)
+        }
+
+        let actual = workspace.currentPresentationOptions
+        let missing = desired.subtracting(actual)
+        guard missing.isEmpty else {
+            throw RestrictionEngineError.activationFailed(
+                "NSApplication did not apply required presentation options: \(Self.describe(missing))."
+            )
+        }
+
+    }
+
+    private func restoreOriginalPresentationOptions() throws {
+        guard let originalPresentationOptions else {
+            isKioskPresentationEngaged = false
+            studyLockAddedPresentationOptions = []
+            return
+        }
+
+        let current = workspace.currentPresentationOptions
+        var desired = current
+        desired.subtract(studyLockAddedPresentationOptions)
+        desired.formUnion(originalPresentationOptions)
+        var writeFailure: String?
+        if desired != current {
+            do {
+                try workspace.setPresentationOptions(desired)
+            } catch {
+                writeFailure = error.localizedDescription
+            }
+        }
+
+        let actual = workspace.currentPresentationOptions
+        let remainingStudyLockOptions = actual.intersection(studyLockAddedPresentationOptions)
+        let missingOriginalOptions = originalPresentationOptions.subtracting(actual)
+        guard remainingStudyLockOptions.isEmpty, missingOriginalOptions.isEmpty else {
+            isKioskPresentationEngaged = !remainingStudyLockOptions.isEmpty
+            throw RestrictionEngineError.deactivationFailed(
+                "NSApplication presentation options restore failed\(writeFailure.map { ": \($0)" } ?? ""). \(activeEnforcementDetails.joined(separator: " "))"
+            )
+        }
+
+        isKioskPresentationEngaged = false
+        studyLockAddedPresentationOptions = []
+        self.originalPresentationOptions = nil
+    }
+
+    private static func describe(_ options: NSApplication.PresentationOptions) -> String {
+        var names: [String] = []
+        if options.contains(.hideDock) { names.append(".hideDock") }
+        if options.contains(.disableProcessSwitching) { names.append(".disableProcessSwitching") }
+        if options.contains(.disableForceQuit) { names.append(".disableForceQuit") }
+        let knownOptions: NSApplication.PresentationOptions = [
+            .hideDock,
+            .disableProcessSwitching,
+            .disableForceQuit
+        ]
+        let unknownOptions = options.subtracting(knownOptions)
+        if !unknownOptions.isEmpty {
+            names.append("other option bits (raw value \(unknownOptions.rawValue))")
+        }
+        return names.isEmpty ? "none" : names.joined(separator: ", ")
     }
 
     private func enforceIfNeeded(for app: WorkspaceApplicationSnapshot, expectedToken: UUID) {

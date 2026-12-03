@@ -1,7 +1,21 @@
+import AppKit
 import SwiftData
+import SwiftUI
 import WebKit
 import XCTest
 @testable import StudyLock
+
+@MainActor
+private final class CountingStudyWebView: WKWebView {
+    private(set) var requestedURLs: [URL] = []
+
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        if let url = request.url {
+            requestedURLs.append(url)
+        }
+        return nil
+    }
+}
 
 final class StudyBrowserTests: XCTestCase {
     func testNavigationPolicyAllowsPermittedAndBlocksDisallowedRedirectsSubframesAndSchemes() throws {
@@ -158,6 +172,125 @@ final class StudyBrowserTests: XCTestCase {
             isSessionSnapshotLocked: true
         )
         XCTAssertNotNil(vm.blockedState)
+    }
+
+    @MainActor
+    func testNavigationRequestedBeforeWebViewAttachmentIsStartedOnFirstAttachment() throws {
+        let vm = StudyBrowserViewModel()
+        vm.updateConfiguration(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(),
+            isEnforcingAllowlist: false,
+            scopeName: "Open Browser",
+            isSessionSnapshotLocked: false
+        )
+
+        let requestedURL = try XCTUnwrap(URL(string: "https://www.google.com"))
+        vm.load(url: requestedURL)
+        XCTAssertEqual(vm.currentURL, requestedURL)
+        XCTAssertEqual(vm.pendingURL, requestedURL)
+
+        let webView = CountingStudyWebView(frame: .zero)
+        vm.attach(webView: webView)
+        XCTAssertEqual(webView.requestedURLs, [requestedURL])
+        XCTAssertNotNil(webView.navigationDelegate)
+        XCTAssertNotNil(webView.uiDelegate)
+
+        // SwiftUI may call updateNSView repeatedly; delegates and the owned instance stay stable.
+        vm.attach(webView: webView)
+        XCTAssertNotNil(webView.navigationDelegate)
+        XCTAssertNotNil(webView.uiDelegate)
+        XCTAssertEqual(webView.requestedURLs, [requestedURL])
+    }
+
+    @MainActor
+    func testLatestValidQueuedURLIsReplayedOnceAcrossRepeatedAttachments() throws {
+        let vm = StudyBrowserViewModel()
+        vm.updateConfiguration(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(),
+            isEnforcingAllowlist: false,
+            scopeName: "Open Browser",
+            isSessionSnapshotLocked: false
+        )
+        let firstURL = try XCTUnwrap(URL(string: "https://google.com"))
+        let latestURL = try XCTUnwrap(URL(string: "https://github.com"))
+
+        vm.load(url: firstURL)
+        vm.load(url: latestURL)
+        XCTAssertEqual(vm.pendingURL, latestURL)
+
+        let webView = CountingStudyWebView(frame: .zero)
+        vm.attach(webView: webView)
+        XCTAssertEqual(webView.requestedURLs, [latestURL])
+        XCTAssertEqual(vm.pendingURL, latestURL)
+
+        vm.attach(webView: webView)
+        vm.attach(webView: webView)
+        XCTAssertEqual(webView.requestedURLs, [latestURL])
+    }
+
+    @MainActor
+    func testBlockedAndCompletedQueuedURLsAreNotReplayed() throws {
+        let blockedVM = StudyBrowserViewModel()
+        blockedVM.updateConfiguration(
+            allowedWebsites: [AllowedWebsiteEntry(domain: "github.com")],
+            browserSettings: BrowserSettings(),
+            isEnforcingAllowlist: true,
+            scopeName: "Locked Study",
+            isSessionSnapshotLocked: true
+        )
+        blockedVM.load(url: try XCTUnwrap(URL(string: "https://github.com")))
+        blockedVM.load(url: try XCTUnwrap(URL(string: "https://youtube.com")))
+
+        let blockedWebView = CountingStudyWebView(frame: .zero)
+        blockedVM.attach(webView: blockedWebView)
+        XCTAssertTrue(blockedWebView.requestedURLs.isEmpty)
+        XCTAssertEqual(blockedVM.blockedState?.blockedURLString, "https://youtube.com")
+        XCTAssertTrue(blockedVM.isSessionSnapshotLocked)
+
+        let completedVM = StudyBrowserViewModel()
+        completedVM.updateConfiguration(
+            allowedWebsites: [],
+            browserSettings: BrowserSettings(),
+            isEnforcingAllowlist: false,
+            scopeName: "Open Browser",
+            isSessionSnapshotLocked: false
+        )
+        let completedURL = try XCTUnwrap(URL(string: "https://apple.com"))
+        completedVM.load(url: completedURL)
+        completedVM.handleNavigationFinished(url: completedURL)
+
+        let completedWebView = CountingStudyWebView(frame: .zero)
+        completedVM.attach(webView: completedWebView)
+        XCTAssertTrue(completedWebView.requestedURLs.isEmpty)
+    }
+
+    @MainActor
+    func testStudyWebViewAttachesWithUsableFrameInNormalWindow() {
+        let vm = StudyBrowserViewModel()
+        let hostingView = NSHostingView(
+            rootView: StudyWebView(viewModel: vm)
+                .frame(width: 640, height: 480)
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostingView
+        window.makeKeyAndOrderFront(nil)
+        hostingView.layoutSubtreeIfNeeded()
+
+        let webView = vm.resolveOrCreateWebView()
+        XCTAssertTrue(webView.window === window)
+        XCTAssertGreaterThan(webView.bounds.width, 0)
+        XCTAssertGreaterThan(webView.bounds.height, 0)
+        XCTAssertNotNil(webView.navigationDelegate)
+        XCTAssertNotNil(webView.uiDelegate)
+
+        window.orderOut(nil)
     }
 
     func testInternalBenignSubframesAllowedWithoutWeakeningMainFrameOrThirdPartySubframeBlocking() throws {

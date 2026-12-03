@@ -109,6 +109,14 @@
 - [ ] Browse a light-themed website and a dark-themed website inside **Study Browser**; verify the StudyLock chrome adapts cleanly while webpage rendering inside `WKWebView` remains unmodified.
 - [ ] Enable macOS **Increase Contrast** and **VoiceOver** across main views and sheets to verify text legibility and accessible controls.
 
+## 11. Guard Cleanup Recovery & Windowed Browser Regression
+- [ ] Run several normal study-session start/end cycles. Confirm app monitoring stops, foreground presentation options return to their prior usable state, and the session unlocks only after cleanup is verified.
+- [ ] If cleanup fails naturally, confirm the recovery notice names the remaining component, the session remains locked, and **Retry Cleanup** is available. Retry only after resolving the reported failure; do not force-quit or leave the Mac unattended while restrictions are active.
+- [ ] Launch Study Browser in a normal, windowed StudyLock window without first entering fullscreen. Confirm the web content area has nonzero size and the address bar loads `google.com`, `github.com`, `apple.com`, and `developer.apple.com`.
+- [ ] Reload and use Back/Forward, then enter and exit native macOS fullscreen and Browser Immersive. Confirm the same page and browser history remain usable after each transition.
+- [ ] Navigate to Dashboard and back to Study Browser. Confirm navigation still works and no duplicate browser window/view appears.
+- [ ] With Preview Allowlist off, verify unrestricted idle browsing. With Preview Allowlist on, verify an unlisted site is blocked. During an active session, verify only the session snapshot controls navigation and remains enforced across sidebar and fullscreen transitions.
+
 ---
 
 ## Verification Scope Separation

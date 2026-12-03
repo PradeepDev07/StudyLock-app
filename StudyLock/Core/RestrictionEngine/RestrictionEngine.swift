@@ -85,6 +85,7 @@ final class RestrictionEngine {
     private let probe: RuntimeEnvironmentProbe
     private let auditLog: SecurityAuditLog?
     private var isOperationInProgress = false
+    private var activeSessionID: UUID?
 
     init(
         authorizationManager: RestrictionAuthorizationManager = RestrictionAuthorizationManager(),
@@ -186,6 +187,7 @@ final class RestrictionEngine {
                 _ = try stateMachine.transition(to: .activating, reason: "Unrestricted session policy")
                 _ = try stateMachine.transition(to: .active, reason: "Session running without active restrictions")
                 try persistState(sessionID: sessionID, snapshot: snapshot, activeProviderIDs: [])
+                activeSessionID = sessionID
                 return .activated(buildStatusSummary(for: policy))
             } catch {
                 stateMachine = RestrictionStateMachine(initialState: .failed)
@@ -227,12 +229,19 @@ final class RestrictionEngine {
 
         var activatedProviders: [any RestrictionProvider] = []
         var activatedIDs: [String] = []
+        var recoveryStatePersisted = false
         let candidateProviders = allProviders().filter { $0.isApplicable(for: policy) }
 
         do {
+            try persistState(
+                sessionID: sessionID,
+                snapshot: snapshot,
+                activeProviderIDs: candidateProviders.map(\.providerID)
+            )
+            recoveryStatePersisted = true
             for provider in candidateProviders {
-                let result = try provider.activate(using: snapshot)
                 activatedProviders.append(provider)
+                let result = try provider.activate(using: snapshot)
                 guard result.isActive, case .active = provider.healthStatus() else {
                     throw RestrictionEngineError.activationFailed("Provider '\(provider.providerID)' did not verify active status.")
                 }
@@ -242,6 +251,7 @@ final class RestrictionEngine {
             try persistState(sessionID: sessionID, snapshot: snapshot, activeProviderIDs: activatedIDs)
             _ = try stateMachine.transition(to: .active, reason: "Supported restrictions active")
             activeSnapshot = snapshot
+            activeSessionID = sessionID
             blockedAppEvents = []
             return .activated(buildStatusSummary(for: policy))
         } catch {
@@ -252,19 +262,39 @@ final class RestrictionEngine {
                 sessionID: sessionID,
                 safeContext: error.localizedDescription
             )
+            var rollbackFailures: [String] = []
             for provider in activatedProviders.reversed() {
                 do {
                     try provider.deactivate()
                 } catch let rollbackError {
                     Self.logger.error("Rollback deactivation failed for \(provider.providerID, privacy: .public): \(rollbackError.localizedDescription, privacy: .public)")
+                    rollbackFailures.append("\(provider.providerID): \(rollbackError.localizedDescription)")
                 }
             }
-            do {
-                try recoveryStore.clear()
-            } catch let clearError {
-                Self.logger.error("Failed clearing restriction recovery store during rollback: \(clearError.localizedDescription, privacy: .public)")
+            if recoveryStatePersisted && rollbackFailures.isEmpty && !hasAnyResidualEnforcementState() {
+                do {
+                    try recoveryStore.clear()
+                } catch let clearError {
+                    Self.logger.error("Failed clearing restriction recovery store during rollback: \(clearError.localizedDescription, privacy: .public)")
+                    rollbackFailures.append("Recovery store cleanup: \(clearError.localizedDescription)")
+                }
             }
+
+            let residualEnforcementRemains = hasAnyResidualEnforcementState()
+            if !rollbackFailures.isEmpty || residualEnforcementRemains {
+                if residualEnforcementRemains {
+                    rollbackFailures.append("Residual enforcement remains after activation rollback.")
+                }
+                activeSnapshot = snapshot
+                activeSessionID = sessionID
+                let detail = rollbackFailures.joined(separator: "; ")
+                transitionSafely(to: .deactivationFailed, reason: detail)
+                lastError = .deactivationFailed(detail)
+                return .failed(.activationFailed("\(error.localizedDescription) Cleanup requires retry: \(detail)"))
+            }
+
             activeSnapshot = nil
+            activeSessionID = nil
             do {
                 _ = try stateMachine.transition(to: .failed, reason: "Provider activation failed")
             } catch {
@@ -287,11 +317,14 @@ final class RestrictionEngine {
             do {
                 try recoveryStore.clear()
             } catch {
-                let mapped = RestrictionEngineError.deactivationFailed(error.localizedDescription)
+                let detail = "Recovery store cleanup failed: \(error.localizedDescription)"
+                transitionSafely(to: .deactivationFailed, reason: detail)
+                let mapped = RestrictionEngineError.deactivationFailed(detail)
                 lastError = mapped
                 throw mapped
             }
             activeSnapshot = nil
+            activeSessionID = nil
             refreshCapabilities()
             return
         }
@@ -304,6 +337,16 @@ final class RestrictionEngine {
 
         Self.logger.info("[UnlockTrace] op=deactivateStart prevState=\(previousState.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public)")
 
+        do {
+            try persistDeactivationState()
+        } catch {
+            let detail = "Failed to persist restriction recovery state before cleanup: \(error.localizedDescription)"
+            transitionSafely(to: .deactivationFailed, reason: detail)
+            let mapped = RestrictionEngineError.deactivationFailed(detail)
+            lastError = mapped
+            throw mapped
+        }
+
         if stateMachine.canTransition(to: .deactivating) {
             transitionSafely(to: .deactivating, reason: "Deactivating (\(reason.rawValue))")
         }
@@ -312,26 +355,39 @@ final class RestrictionEngine {
         for provider in allProviders().reversed() {
             do {
                 try provider.deactivate()
-                let residual = (provider as? MacOSAppRestrictionProvider)?.hasResidualEnforcementState ?? provider.isActive
+                let residual = provider.hasResidualEnforcementState
                 Self.logger.info("[UnlockTrace] op=providerDeactivate provider=\(provider.providerID, privacy: .public) result=ok residual=\(residual, privacy: .public)")
                 if residual {
-                    failures.append("\(provider.providerID): residual enforcement remained active after deactivate.")
+                    let details = provider.residualEnforcementDetails
+                    let message = details.isEmpty
+                        ? "residual enforcement remained active after deactivate."
+                        : details.joined(separator: " ")
+                    failures.append("\(provider.providerID): \(message)")
                 }
             } catch {
                 Self.logger.error("[UnlockTrace] op=providerDeactivate provider=\(provider.providerID, privacy: .public) result=error detail=\(error.localizedDescription, privacy: .public)")
-                failures.append("\(provider.providerID): \(error.localizedDescription)")
+                let details = provider.residualEnforcementDetails
+                let residual = details.isEmpty ? "" : " Remaining enforcement: \(details.joined(separator: " "))"
+                failures.append("\(provider.providerID): \(error.localizedDescription)\(residual)")
             }
         }
 
-        do {
-            try recoveryStore.clear()
-        } catch {
-            Self.logger.error("[UnlockTrace] op=recoveryStoreClear result=error detail=\(error.localizedDescription, privacy: .public)")
-            failures.append("Recovery store cleanup: \(error.localizedDescription)")
+        if failures.isEmpty, hasAnyResidualEnforcementState() {
+            failures.append("Global restriction verification failed: residual enforcement remains active.")
         }
 
-        if failures.isEmpty && !hasAnyResidualEnforcementState() {
+        if failures.isEmpty {
+            do {
+                try recoveryStore.clear()
+            } catch {
+                Self.logger.error("[UnlockTrace] op=recoveryStoreClear result=error detail=\(error.localizedDescription, privacy: .public)")
+                failures.append("Recovery store cleanup: \(error.localizedDescription)")
+            }
+        }
+
+        if failures.isEmpty {
             activeSnapshot = nil
+            activeSessionID = nil
             transitionSafely(to: .inactive, reason: "Restrictions restored (\(reason.rawValue))")
             lastError = nil
             Self.logger.info("[UnlockTrace] op=deactivateComplete prevState=\(previousState.rawValue, privacy: .public) newState=\(self.stateMachine.currentState.rawValue, privacy: .public) result=deactivated")
@@ -547,7 +603,47 @@ final class RestrictionEngine {
     }
 
     private func hasAnyResidualEnforcementState() -> Bool {
-        hasAnyActiveProvider() || (appRestrictionProvider?.hasResidualEnforcementState ?? false)
+        allProviders().contains(where: \.hasResidualEnforcementState)
+    }
+
+    private func persistDeactivationState() throws {
+        switch recoveryStore.load() {
+        case let .loaded(record):
+            try recoveryStore.save(
+                PersistedRestrictionState(
+                    schemaVersion: record.schemaVersion,
+                    sessionID: record.sessionID,
+                    environmentSnapshotID: record.environmentSnapshotID,
+                    state: .deactivating,
+                    activeProviderIDs: record.activeProviderIDs,
+                    policy: record.policy,
+                    updatedAt: Date(),
+                    integrityTag: record.integrityTag
+                )
+            )
+        case .tampered, .corrupted:
+            // Keep the existing recovery artifact intact; cleanup can proceed, but it
+            // must not replace evidence that failed integrity validation.
+            return
+        case .none:
+            guard let activeSnapshot, let activeSessionID else {
+                throw RestrictionEngineError.deactivationFailed(
+                    "No persisted recovery record or active session snapshot is available."
+                )
+            }
+            let activeProviderIDs = allProviders()
+                .filter(\.hasResidualEnforcementState)
+                .map(\.providerID)
+            try recoveryStore.save(
+                PersistedRestrictionState(
+                    sessionID: activeSessionID,
+                    environmentSnapshotID: activeSnapshot.snapshotID,
+                    state: .deactivating,
+                    activeProviderIDs: activeProviderIDs,
+                    policy: activeSnapshot.restrictionPolicy
+                )
+            )
+        }
     }
 
     private func persistState(sessionID: UUID, snapshot: EnvironmentSnapshot, activeProviderIDs: [String]) throws {

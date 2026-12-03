@@ -140,6 +140,13 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         XCTAssertFalse(coordinator.isBrowserImmersive)
         XCTAssertEqual(browser.currentURL, allowedURL)
 
+        coordinator.navigate(to: .dashboard)
+        XCTAssertEqual(browser.currentURL, allowedURL)
+        coordinator.navigate(to: .browser)
+        XCTAssertEqual(browser.currentURL, allowedURL)
+        XCTAssertTrue(browser.resolveOrCreateWebView() === firstView)
+        XCTAssertTrue(browser.isEnforcingAllowlist)
+
         // HTML fullscreen state tracking
         browser.handleHTMLFullscreenStateChange(.enteringFullscreen)
         XCTAssertTrue(browser.isHTMLFullscreenActive)

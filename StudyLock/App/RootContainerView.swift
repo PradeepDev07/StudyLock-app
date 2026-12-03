@@ -109,6 +109,11 @@ struct RootContainerView: View {
                 }
             )
         ) {
+            if coordinator.canRetryRestrictionCleanup {
+                Button("Retry Cleanup") {
+                    coordinator.retryPendingRestrictionCleanup()
+                }
+            }
             Button("OK", role: .cancel) {
                 coordinator.sessionEngine.recoveryNotice = nil
                 coordinator.restrictionEngine.clearErrors()

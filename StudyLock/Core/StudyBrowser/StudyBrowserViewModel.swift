@@ -59,6 +59,7 @@ final class StudyBrowserViewModel {
     private var kvoObservations: [NSKeyValueObservation] = []
     private var activeMainNavigationID: ObjectIdentifier?
     private var lastRedirectBlockSourceURL: URL?
+    private var queuedNavigationURL: URL?
 
     init() {
         self.delegateBridge = WebViewDelegateBridge(owner: self)
@@ -82,12 +83,39 @@ final class StudyBrowserViewModel {
     }
 
     func attach(webView: WKWebView) {
-        guard self.webView !== webView else { return }
-        self.webView = webView
+        let isNewWebView = self.webView !== webView
+        if isNewWebView {
+            self.webView = webView
+            observe(webView: webView)
+        }
         webView.configuration.preferences.isElementFullscreenEnabled = true
         webView.navigationDelegate = delegateBridge
         webView.uiDelegate = delegateBridge
-        observe(webView: webView)
+
+        guard isNewWebView, let queuedNavigationURL else { return }
+        self.queuedNavigationURL = nil
+
+        let decision = StudyBrowserNavigationPolicy.evaluate(
+            url: queuedNavigationURL,
+            isForMainFrame: true,
+            isEnforcingAllowlist: isEnforcingAllowlist,
+            allowedWebsites: allowedWebsites,
+            browserSettings: browserSettings
+        )
+        lastEvaluatedDecision = decision
+        switch decision {
+        case .allow, .allowInCurrentTab:
+            startNavigation(to: queuedNavigationURL, in: webView)
+        case let .block(reason, blockedString, _):
+            clearPendingNavigation()
+            currentURL = lastCommittedURL
+            blockedState = BlockedNavigationState(
+                blockedURLString: blockedString,
+                reason: reason,
+                environmentName: activeScopeName,
+                timestamp: Date()
+            )
+        }
     }
 
     func updateConfiguration(
@@ -114,7 +142,7 @@ final class StudyBrowserViewModel {
             if case let .block(reason, blockedString, _) = decision {
                 webView?.stopLoading()
                 self.currentURL = nil
-                self.pendingURL = nil
+                clearPendingNavigation()
                 blockedState = BlockedNavigationState(
                     blockedURLString: blockedString,
                     reason: reason,
@@ -217,12 +245,15 @@ final class StudyBrowserViewModel {
             pendingURL = url
             addressBarText = url.absoluteString
             currentURL = url
-            if let navigation = webView?.load(URLRequest(url: url)) {
-                activeMainNavigationID = ObjectIdentifier(navigation)
+            if let webView {
+                queuedNavigationURL = nil
+                startNavigation(to: url, in: webView)
+            } else {
+                queuedNavigationURL = url
             }
 
         case let .block(reason, blockedString, _):
-            pendingURL = nil
+            clearPendingNavigation()
             Self.logger.info("Blocked browser navigation to '\(blockedString, privacy: .public)': \(reason.userMessage, privacy: .public)")
             blockedState = BlockedNavigationState(
                 blockedURLString: blockedString,
@@ -237,6 +268,7 @@ final class StudyBrowserViewModel {
         blockedState = nil
         navigationErrorMessage = nil
         lastFailedURL = nil
+        clearPendingNavigation()
         if let navigation = webView?.goBack() {
             activeMainNavigationID = ObjectIdentifier(navigation)
         }
@@ -246,6 +278,7 @@ final class StudyBrowserViewModel {
         blockedState = nil
         navigationErrorMessage = nil
         lastFailedURL = nil
+        clearPendingNavigation()
         if let navigation = webView?.goForward() {
             activeMainNavigationID = ObjectIdentifier(navigation)
         }
@@ -279,6 +312,7 @@ final class StudyBrowserViewModel {
 
     func stopLoading() {
         webView?.stopLoading()
+        clearPendingNavigation()
         isLoading = false
         activeMainNavigationID = nil
     }
@@ -286,7 +320,7 @@ final class StudyBrowserViewModel {
     func returnToStudy() {
         navigationErrorMessage = nil
         lastFailedURL = nil
-        pendingURL = nil
+        clearPendingNavigation()
         activeMainNavigationID = nil
 
         // 1. If a safe, non-looping page is already committed, return cleanly to it without reloading.
@@ -375,7 +409,7 @@ final class StudyBrowserViewModel {
     func resetBrowserState(clearWebsiteData: Bool) {
         webView?.stopLoading()
         activeMainNavigationID = nil
-        pendingURL = nil
+        clearPendingNavigation()
         lastCommittedURL = nil
         lastFailedURL = nil
         lastRedirectBlockSourceURL = nil
@@ -417,7 +451,7 @@ final class StudyBrowserViewModel {
             if mainFrame {
                 if let pendingURL, !urlsMatch(pendingURL, URL(string: blockedString)) {
                     lastRedirectBlockSourceURL = pendingURL
-                    self.pendingURL = nil
+                    self.clearPendingNavigation()
                     currentURL = lastCommittedURL
                 }
                 blockedState = BlockedNavigationState(
@@ -460,7 +494,7 @@ final class StudyBrowserViewModel {
         } else if let currentURL {
             lastCommittedURL = currentURL
         }
-        pendingURL = nil
+        clearPendingNavigation()
         lastFailedURL = nil
         lastRedirectBlockSourceURL = nil
         blockedState = nil
@@ -472,7 +506,7 @@ final class StudyBrowserViewModel {
             return
         }
         activeMainNavigationID = nil
-        pendingURL = nil
+        clearPendingNavigation()
         lastFailedURL = nil
         lastRedirectBlockSourceURL = nil
         isLoading = false
@@ -521,7 +555,7 @@ final class StudyBrowserViewModel {
             ?? pendingURL
             ?? currentURL
         lastFailedURL = resolvedFailedURL
-        pendingURL = nil
+        clearPendingNavigation()
 
         Self.logger.error("WKWebView navigation error (\(isProvisional ? "provisional" : "committed", privacy: .public)): \(error.localizedDescription, privacy: .public)")
         if let host = resolvedFailedURL?.host, !error.localizedDescription.localizedCaseInsensitiveContains(host) {
@@ -546,6 +580,17 @@ final class StudyBrowserViewModel {
         let lPath = lhs.path == "/" ? "" : lhs.path
         let rPath = rhs.path == "/" ? "" : rhs.path
         return lHost == rHost && lPath == rPath && lhs.query == rhs.query && lhs.port == rhs.port
+    }
+
+    private func clearPendingNavigation() {
+        pendingURL = nil
+        queuedNavigationURL = nil
+    }
+
+    private func startNavigation(to url: URL, in webView: WKWebView) {
+        if let navigation = webView.load(URLRequest(url: url)) {
+            activeMainNavigationID = ObjectIdentifier(navigation)
+        }
     }
 
     private func observe(webView: WKWebView) {

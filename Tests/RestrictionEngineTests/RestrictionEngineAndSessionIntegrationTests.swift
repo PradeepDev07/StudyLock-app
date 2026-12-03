@@ -17,6 +17,10 @@ private final class MockWorkspaceController: WorkspaceControlling {
     var observerRegistrationCount = 0
     var stopObservingCallCount = 0
     var shouldThrowOnPresentationOptions = false
+    var shouldIgnorePresentationOptionsClear = false
+    var shouldRetainObserverAfterStop = false
+    var shouldThrowAfterApplyingPresentationOptions = false
+    private(set) var presentationOptionsWrites: [NSApplication.PresentationOptions] = []
 
     private var onLaunch: (@MainActor (WorkspaceApplicationSnapshot) -> Void)?
     private var onActivate: (@MainActor (WorkspaceApplicationSnapshot) -> Void)?
@@ -40,10 +44,17 @@ private final class MockWorkspaceController: WorkspaceControlling {
     }
 
     func setPresentationOptions(_ options: NSApplication.PresentationOptions) throws {
+        presentationOptionsWrites.append(options)
         if shouldThrowOnPresentationOptions {
             throw RestrictionEngineError.deactivationFailed("Simulated presentation options error")
         }
+        if options.isEmpty && shouldIgnorePresentationOptionsClear {
+            return
+        }
         currentPresentationOptions = options
+        if shouldThrowAfterApplyingPresentationOptions {
+            throw RestrictionEngineError.deactivationFailed("Simulated post-application presentation error")
+        }
     }
 
     func startObserving(
@@ -57,10 +68,12 @@ private final class MockWorkspaceController: WorkspaceControlling {
     }
 
     func stopObserving() {
-        isObserving = false
         stopObservingCallCount += 1
-        onLaunch = nil
-        onActivate = nil
+        if !shouldRetainObserverAfterStop {
+            isObserving = false
+            onLaunch = nil
+            onActivate = nil
+        }
     }
 
     func simulateLaunch(_ app: WorkspaceApplicationSnapshot) {
@@ -78,6 +91,7 @@ private final class FailingMockProvider: RestrictionProvider {
     var isActive: Bool = false
     var shouldFailActivate = false
     var shouldFailDeactivate = false
+    var shouldRemainActiveAfterDeactivate = false
 
     func isApplicable(for policy: RestrictionPolicy) -> Bool { true }
 
@@ -93,11 +107,46 @@ private final class FailingMockProvider: RestrictionProvider {
         if shouldFailDeactivate {
             throw RestrictionEngineError.deactivationFailed("Simulated cleanup failure")
         }
-        isActive = false
+        if !shouldRemainActiveAfterDeactivate {
+            isActive = false
+        }
     }
 
     func healthStatus() -> ProviderHealthStatus {
         isActive ? .active : .inactive
+    }
+}
+
+@MainActor
+private final class LateResidualMockProvider: RestrictionProvider {
+    let providerID = "mock_late_residual_provider"
+    private var isEnforcing = false
+    private var isAfterCleanup = false
+    private var residualReadCount = 0
+    var shouldReportLateResidual = true
+
+    var isActive: Bool {
+        guard isAfterCleanup, shouldReportLateResidual else { return isEnforcing }
+        residualReadCount += 1
+        return residualReadCount >= 2
+    }
+
+    func isApplicable(for policy: RestrictionPolicy) -> Bool { true }
+
+    func activate(using snapshot: EnvironmentSnapshot) throws -> ProviderActivationResult {
+        isEnforcing = true
+        isAfterCleanup = false
+        return ProviderActivationResult(providerID: providerID, isActive: true, detail: "Mock active")
+    }
+
+    func deactivate() throws {
+        isEnforcing = false
+        isAfterCleanup = true
+        residualReadCount = 0
+    }
+
+    func healthStatus() -> ProviderHealthStatus {
+        isEnforcing ? .active : .inactive
     }
 }
 
@@ -298,6 +347,256 @@ final class RestrictionEngineAndSessionIntegrationTests: XCTestCase {
         XCTAssertEqual(stack.restrictionEngine.currentState, .inactive)
         XCTAssertFalse(stack.sessionEngine.hasActiveSession)
         XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+    }
+
+    @MainActor
+    func testRetryCleanupDetectsAndRemovesStaleWorkspaceObserverBeforeUnlocking() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockResidualObserver-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stack = try makeStack(tempDir: tempDir, authorized: true)
+        let recoveryStore = RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
+        let draft = SessionConfigurationDraft(
+            name: "Observer Cleanup",
+            durationMinutes: 25,
+            restrictionPolicy: .strictStudy
+        )
+        let record = try stack.sessionEngine.startSession(from: draft)
+        stack.workspace.shouldRetainObserverAfterStop = true
+
+        XCTAssertThrowsError(try stack.sessionEngine.completeActiveSession(reason: .completedNormally))
+        XCTAssertTrue(stack.sessionEngine.hasActiveSession)
+        XCTAssertNotEqual(stack.sessionEngine.currentState, .unlocked)
+        XCTAssertTrue(stack.sessionEngine.recoveryNotice?.contains("NSWorkspace launch/activation observers") ?? false)
+        XCTAssertTrue(stack.workspace.isObserving)
+        XCTAssertFalse(
+            stack.sessionEngine.recoveryNotice?.contains("NSApplication presentation options") ?? true,
+            "Observer cleanup failure must not be reported as a presentation-options failure."
+        )
+        if case let .loaded(record) = recoveryStore.load() {
+            XCTAssertEqual(record.state, .deactivating)
+        } else {
+            XCTFail("Restriction recovery state must be retained until enforcement cleanup succeeds.")
+        }
+
+        let terminationCount = stack.workspace.terminatedPIDs.count
+        stack.workspace.simulateLaunch(
+            WorkspaceApplicationSnapshot(
+                pid: 9001,
+                bundleIdentifier: "com.brave.Browser",
+                localizedName: "Brave Browser",
+                isRegularActivationPolicy: true,
+                isTerminated: false,
+                isCurrentApplication: false
+            )
+        )
+        XCTAssertEqual(stack.workspace.terminatedPIDs.count, terminationCount)
+
+        stack.workspace.shouldRetainObserverAfterStop = false
+        try stack.sessionEngine.retryPendingRestrictionCleanup()
+        XCTAssertFalse(stack.workspace.isObserving)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+        XCTAssertEqual(stack.sessionEngine.lastCompletedSession?.sessionID, record.sessionID)
+        XCTAssertEqual(recoveryStore.load(), .none)
+
+        try stack.restrictionEngine.deactivateRestrictions(reason: .recoveryCleanup)
+        XCTAssertEqual(stack.restrictionEngine.currentState, .inactive)
+    }
+
+    @MainActor
+    func testPresentationOptionsReadbackMustBeEmptyBeforeSessionUnlocks() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockResidualPresentation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stack = try makeStack(tempDir: tempDir, authorized: true)
+        let recoveryStore = RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
+        let draft = SessionConfigurationDraft(
+            name: "Presentation Cleanup",
+            durationMinutes: 25,
+            restrictionPolicy: .strictStudy
+        )
+        _ = try stack.sessionEngine.startSession(from: draft)
+        stack.workspace.shouldIgnorePresentationOptionsClear = true
+
+        XCTAssertThrowsError(try stack.sessionEngine.completeActiveSession(reason: .completedNormally))
+        XCTAssertTrue(stack.sessionEngine.hasActiveSession)
+        XCTAssertNotEqual(stack.sessionEngine.currentState, .unlocked)
+        XCTAssertTrue(stack.sessionEngine.recoveryNotice?.contains("NSApplication presentation options") ?? false)
+        XCTAssertFalse(
+            stack.sessionEngine.recoveryNotice?.contains("NSWorkspace launch/activation observers") ?? true,
+            "Presentation cleanup failure must not be reported as an observer failure."
+        )
+        XCTAssertFalse(stack.workspace.isObserving)
+        XCTAssertFalse(stack.workspace.currentPresentationOptions.isEmpty)
+        if case let .loaded(record) = recoveryStore.load() {
+            XCTAssertEqual(record.state, .deactivating)
+        } else {
+            XCTFail("Recovery state must remain persisted while presentation options are active.")
+        }
+
+        stack.workspace.shouldIgnorePresentationOptionsClear = false
+        try stack.sessionEngine.retryPendingRestrictionCleanup()
+        XCTAssertTrue(stack.workspace.currentPresentationOptions.isEmpty)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+        XCTAssertEqual(recoveryStore.load(), .none)
+    }
+
+    @MainActor
+    func testAppGuardRestoresOriginalPresentationOptionsWithoutRemovingExistingFlags() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockPresentationRestore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stack = try makeStack(tempDir: tempDir, authorized: true)
+        let original: NSApplication.PresentationOptions = [.autoHideMenuBar, .hideDock]
+        stack.workspace.currentPresentationOptions = original
+
+        _ = try stack.sessionEngine.startSession(
+            from: SessionConfigurationDraft(
+                name: "Restore Presentation Options",
+                durationMinutes: 25,
+                restrictionPolicy: .strictStudy
+            )
+        )
+        XCTAssertTrue(stack.workspace.currentPresentationOptions.contains(.disableProcessSwitching))
+        XCTAssertTrue(stack.workspace.currentPresentationOptions.contains(.disableForceQuit))
+
+        try stack.sessionEngine.completeActiveSession(reason: .completedNormally)
+        XCTAssertEqual(stack.workspace.currentPresentationOptions, original)
+        XCTAssertEqual(stack.workspace.presentationOptionsWrites.last, original)
+    }
+
+    @MainActor
+    func testPresentationOptionsReadbackOverridesSetterErrorWhenRestoreSucceeded() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockPresentationReadback-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stack = try makeStack(tempDir: tempDir, authorized: true)
+        let original: NSApplication.PresentationOptions = [.autoHideMenuBar]
+        stack.workspace.currentPresentationOptions = original
+        _ = try stack.sessionEngine.startSession(
+            from: SessionConfigurationDraft(
+                name: "Presentation Readback",
+                durationMinutes: 25,
+                restrictionPolicy: .strictStudy
+            )
+        )
+        stack.workspace.shouldThrowAfterApplyingPresentationOptions = true
+
+        XCTAssertNoThrow(try stack.sessionEngine.completeActiveSession(reason: .completedNormally))
+        XCTAssertEqual(stack.workspace.currentPresentationOptions, original)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+    }
+
+    @MainActor
+    func testRecoveryStoreIsPreservedForResidualProviderUntilRetrySucceeds() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockGlobalCleanupVerification-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let residualProvider = FailingMockProvider()
+        let stack = try makeStack(
+            tempDir: tempDir,
+            authorized: true,
+            extraProvider: residualProvider
+        )
+        let recoveryStore = RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
+        _ = try stack.sessionEngine.startSession(
+            from: SessionConfigurationDraft(
+                name: "Global Cleanup Verification",
+                durationMinutes: 25,
+                restrictionPolicy: .strictStudy
+            )
+        )
+        residualProvider.shouldRemainActiveAfterDeactivate = true
+
+        XCTAssertThrowsError(try stack.sessionEngine.completeActiveSession(reason: .completedNormally))
+        XCTAssertTrue(stack.sessionEngine.hasActiveSession)
+        XCTAssertTrue(stack.sessionEngine.recoveryNotice?.contains("mock_failing_provider") ?? false)
+        if case let .loaded(record) = recoveryStore.load() {
+            XCTAssertEqual(record.state, .deactivating)
+        } else {
+            XCTFail("Recovery record was cleared despite residual provider enforcement.")
+        }
+
+        residualProvider.shouldRemainActiveAfterDeactivate = false
+        try stack.sessionEngine.retryPendingRestrictionCleanup()
+        XCTAssertEqual(recoveryStore.load(), .none)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+    }
+
+    @MainActor
+    func testRecoveryRecordSurvivesFinalGlobalResidualCheckAndRetry() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockLateResidual-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let residualProvider = LateResidualMockProvider()
+        let stack = try makeStack(
+            tempDir: tempDir,
+            authorized: true,
+            extraProvider: residualProvider
+        )
+        let recoveryStore = RestrictionRecoveryStore(fileURL: tempDir.appendingPathComponent("restriction_state.json"))
+        _ = try stack.sessionEngine.startSession(
+            from: SessionConfigurationDraft(
+                name: "Final Residual Check",
+                durationMinutes: 25,
+                restrictionPolicy: .strictStudy
+            )
+        )
+
+        XCTAssertThrowsError(try stack.sessionEngine.completeActiveSession(reason: .completedNormally))
+        XCTAssertTrue(stack.sessionEngine.recoveryNotice?.contains("Global restriction verification failed") ?? false)
+        XCTAssertTrue(stack.sessionEngine.hasActiveSession)
+        if case let .loaded(record) = recoveryStore.load() {
+            XCTAssertEqual(record.state, .deactivating)
+        } else {
+            XCTFail("Recovery state must remain persisted when the final global check detects enforcement.")
+        }
+
+        residualProvider.shouldReportLateResidual = false
+        try stack.sessionEngine.retryPendingRestrictionCleanup()
+        XCTAssertEqual(recoveryStore.load(), .none)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+    }
+
+    @MainActor
+    func testConcurrentSessionCleanupRequestsCompleteOnlyOnce() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockConcurrentCleanup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stack = try makeStack(tempDir: tempDir, authorized: true)
+        _ = try stack.sessionEngine.startSession(
+            from: SessionConfigurationDraft(
+                name: "Concurrent Cleanup",
+                durationMinutes: 25,
+                restrictionPolicy: .strictStudy
+            )
+        )
+
+        async let first: Bool = MainActor.run {
+            try stack.sessionEngine.completeActiveSession(reason: .completedNormally) != nil
+        }
+        async let second: Bool = MainActor.run {
+            try stack.sessionEngine.completeActiveSession(reason: .completedNormally) != nil
+        }
+        let results = try await (first, second)
+
+        XCTAssertEqual([results.0, results.1].filter { $0 }.count, 1)
+        XCTAssertFalse(stack.sessionEngine.hasActiveSession)
+        XCTAssertEqual(stack.sessionEngine.currentState, .unlocked)
+        XCTAssertFalse(stack.workspace.isObserving)
+        XCTAssertTrue(stack.workspace.currentPresentationOptions.isEmpty)
     }
 
     @MainActor
