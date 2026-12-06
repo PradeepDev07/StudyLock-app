@@ -348,7 +348,7 @@ struct HistoryView: View {
                         systemImage: "clock"
                     )
                     Text(formattedTimestamp(session.startedAt))
-                    Text("\(session.durationMinutes) min planned")
+                    Text("\(Int((session.durationSeconds / 60).rounded())) min planned")
                 }
                 .font(.system(size: 9.5))
                 .foregroundStyle(StudyLockTheme.tertiaryText)

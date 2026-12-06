@@ -30,7 +30,7 @@ struct OnboardingView: View {
                 .ignoresSafeArea()
 
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .stretch, spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     heroPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     featurePanel
