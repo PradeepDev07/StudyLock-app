@@ -236,11 +236,11 @@ final class ResponsiveLayoutAndFullscreenTests: XCTestCase {
         )
         XCTAssertEqual(
             SectionContentMetrics.contentWidth(availableWidth: 760, maxContentWidth: 960),
-            712
+            760 - 2 * StudyLockSpacing.pagePadding
         )
         XCTAssertEqual(
             SectionContentMetrics.contentWidth(availableWidth: 400, maxContentWidth: nil),
-            352
+            400 - 2 * StudyLockSpacing.pagePadding
         )
         XCTAssertEqual(
             SectionContentMetrics.contentWidth(availableWidth: 40, maxContentWidth: 960),
