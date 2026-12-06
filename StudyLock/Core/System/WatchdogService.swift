@@ -9,6 +9,7 @@ protocol LaunchctlControlling: Sendable {
 enum WatchdogError: Error, Equatable, LocalizedError, Sendable {
     case launchctlFailed(String)
     case fileOperationFailed(String)
+    case cannotDisableWhileArmed
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,8 @@ enum WatchdogError: Error, Equatable, LocalizedError, Sendable {
             "launchctl operation failed: \(detail)"
         case let .fileOperationFailed(detail):
             "Watchdog file operation failed: \(detail)"
+        case .cannotDisableWhileArmed:
+            "Force-quit protection cannot be disabled while a locked session is armed."
         }
     }
 }
@@ -67,12 +70,21 @@ protocol WatchdogControlling: AnyObject {
     func setEnabled(_ enabled: Bool) throws
     func armForActiveSession()
     func disarm(reason: String)
-    func recordLaunchAndCheckLoopBreaker() -> Bool
+    func recordLaunchAndCheckLoopBreaker(hasPersistedLock: Bool) -> Bool
     func uninstallCompletely() throws
 }
 
-/// Optional, opt-in macOS LaunchAgent watchdog (`PathState` `KeepAlive` on `watchdog_armed.flag`).
-/// Disabled by default; includes rapid-relaunch loop protection and clean one-click removal.
+/// macOS LaunchAgent watchdog (`PathState` `KeepAlive` on `watchdog_armed.flag`).
+///
+/// Force Quit (Cmd+Opt+Esc, Activity Monitor, or `kill -9`) sends `SIGKILL`, so it can never be
+/// intercepted by `applicationShouldTerminate`. To close that bypass, StudyLock now installs the
+/// LaunchAgent automatically for every locked session and arms it immediately, regardless of the
+/// user's "keep installed between sessions" preference. `launchd` relaunches the app after an
+/// unexpected kill, and launch recovery restores the lock before the UI becomes usable.
+///
+/// The persistent opt-in only controls whether the plist remains installed while StudyLock is idle.
+/// The rapid-relaunch loop breaker records a broken launch loop but never removes protection
+/// while a locked session is persisted.
 @MainActor
 @Observable
 final class WatchdogService: WatchdogControlling {
@@ -81,6 +93,8 @@ final class WatchdogService: WatchdogControlling {
     static let throttleIntervalSeconds = 15
     static let maxRelaunchesInWindow = 3
     static let loopWindowSeconds: TimeInterval = 90
+    static let maxRelaunchesWithPersistedLock = 8
+    static let persistedLockWindowSeconds: TimeInterval = 180
 
     private(set) var isEnabled: Bool = false
     private(set) var isPlistInstalled: Bool = false
@@ -91,6 +105,7 @@ final class WatchdogService: WatchdogControlling {
     private let launchAgentDirectoryURL: URL
     private let supportDirectoryURL: URL
     private let appBundlePathProvider: @Sendable () -> String
+    private let appBundleIdentifierProvider: @Sendable () -> String
     private let launchctl: any LaunchctlControlling
     private let clock: any ClockSource
     private let auditLog: SecurityAuditLog?
@@ -121,6 +136,7 @@ final class WatchdogService: WatchdogControlling {
         launchAgentDirectoryURL: URL? = nil,
         supportDirectoryURL: URL? = nil,
         appBundlePathProvider: @escaping @Sendable () -> String = { Bundle.main.bundlePath },
+        appBundleIdentifierProvider: @escaping @Sendable () -> String = { Bundle.main.bundleIdentifier ?? "com.studylock.app" },
         launchctl: any LaunchctlControlling = SystemLaunchctlController(),
         clock: any ClockSource = SystemClockSource(),
         auditLog: SecurityAuditLog? = nil,
@@ -135,6 +151,7 @@ final class WatchdogService: WatchdogControlling {
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/StudyLock", isDirectory: true)
         }
         self.appBundlePathProvider = appBundlePathProvider
+        self.appBundleIdentifierProvider = appBundleIdentifierProvider
         self.launchctl = launchctl
         self.clock = clock
         self.auditLog = auditLog
@@ -156,38 +173,57 @@ final class WatchdogService: WatchdogControlling {
             auditLog?.record(
                 eventType: .watchdogStateChanged,
                 outcome: .success,
-                safeContext: "Optional LaunchAgent watchdog enabled by user."
+                safeContext: "LaunchAgent force-quit protection enabled by user."
             )
         } else {
+            guard !isArmed else {
+                // This is a deliberate refusal, not a protection failure: do not overwrite
+                // lastError and make the status card look broken.
+                throw WatchdogError.cannotDisableWhileArmed
+            }
             try uninstallCompletely()
             isEnabled = false
             auditLog?.record(
                 eventType: .watchdogStateChanged,
                 outcome: .success,
-                safeContext: "Optional LaunchAgent watchdog disabled and removed by user."
+                safeContext: "LaunchAgent force-quit protection disabled and removed by user."
             )
         }
         refreshFileState()
     }
 
+    /// Installs (if needed) and arms the LaunchAgent for the lifetime of a locked session.
+    ///
+    /// This is intentionally independent of `isEnabled`: Force Quit is a SIGKILL and bypasses
+    /// `applicationShouldTerminate`, so a session-start arm is the only reliable way to have
+    /// launchd resume the lock after an unexpected kill. When the user has not opted into a
+    /// permanent install, `disarm` removes the transient plist again when the session ends.
     func armForActiveSession() {
-        guard isEnabled else {
-            disarm(reason: "Watchdog disabled")
-            return
-        }
         do {
             if !FileManager.default.fileExists(atPath: supportDirectoryURL.path) {
                 try FileManager.default.createDirectory(at: supportDirectoryURL, withIntermediateDirectories: true)
             }
-            if !FileManager.default.fileExists(atPath: plistURL.path) {
-                try installAndRegisterPlist()
-            }
+            // Always refresh the registration. A user may have booted the agent out manually,
+            // or a previous transient install may exist without being loaded.
+            try installAndRegisterPlist()
             try Data("armed\n".utf8).write(to: armedFlagURL, options: [.atomic])
             isArmed = true
             lastError = nil
+            auditLog?.record(
+                eventType: .watchdogStateChanged,
+                outcome: .success,
+                safeContext: isEnabled
+                    ? "Force-quit protection armed for locked session (persistent install)."
+                    : "Force-quit protection armed for locked session (session-only install)."
+            )
         } catch {
             Self.logger.error("Failed arming watchdog: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
+            auditLog?.record(
+                eventType: .watchdogStateChanged,
+                outcome: .failure,
+                safeContext: "Failed to arm force-quit protection: \(error.localizedDescription)"
+            )
         }
     }
 
@@ -197,35 +233,66 @@ final class WatchdogService: WatchdogControlling {
                 try FileManager.default.removeItem(at: armedFlagURL)
             }
             isArmed = false
+            if !isEnabled {
+                try removeTransientInstallationIfNeeded()
+            }
         } catch {
             Self.logger.error("Failed disarming watchdog (\(reason, privacy: .public)): \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
         }
     }
 
-    /// Detects rapid unexpected crash/relaunch loops and automatically disarms the flag to protect system usability.
-    func recordLaunchAndCheckLoopBreaker() -> Bool {
+    /// Detects rapid unexpected crash/relaunch loops. A persisted lock is never disarmed by the
+    /// loop breaker, otherwise repeatedly force-quitting the app would be a one-step bypass.
+    func recordLaunchAndCheckLoopBreaker(hasPersistedLock: Bool) -> Bool {
         refreshFileState()
         guard isArmed else { return false }
 
         let now = clock.now
+        let window = hasPersistedLock ? Self.persistedLockWindowSeconds : Self.loopWindowSeconds
+        let limit = hasPersistedLock ? Self.maxRelaunchesWithPersistedLock : Self.maxRelaunchesInWindow
         var timestamps = loadRelaunchTimestamps().filter {
-            now.timeIntervalSince($0) >= 0 && now.timeIntervalSince($0) <= Self.loopWindowSeconds
+            now.timeIntervalSince($0) >= 0 && now.timeIntervalSince($0) <= window
         }
         timestamps.append(now)
         saveRelaunchTimestamps(timestamps)
 
-        if timestamps.count >= Self.maxRelaunchesInWindow {
+        if timestamps.count >= limit {
             didTripLoopBreaker = true
+            if hasPersistedLock {
+                auditLog?.record(
+                    eventType: .watchdogStateChanged,
+                    outcome: .warning,
+                    safeContext: "Rapid relaunch loop detected (\(timestamps.count) launches within \(Int(window))s). Force-quit protection remains armed because a locked session is persisted."
+                )
+                return true
+            }
             disarm(reason: "Rapid relaunch loop breaker tripped")
             auditLog?.record(
                 eventType: .watchdogStateChanged,
                 outcome: .warning,
-                safeContext: "Watchdog loop breaker tripped (\(timestamps.count) launches within \(Int(Self.loopWindowSeconds))s); watchdog disarmed."
+                safeContext: "Watchdog loop breaker tripped (\(timestamps.count) launches within \(Int(window))s); watchdog disarmed."
             )
             return true
         }
         return false
+    }
+
+    /// Removes a session-only plist so an idle StudyLock leaves no background item behind.
+    private func removeTransientInstallationIfNeeded() throws {
+        guard !isEnabled else { return }
+        do {
+            try launchctl.bootout(label: Self.launchAgentLabel, plistURL: plistURL)
+        } catch {
+            Self.logger.warning("launchctl bootout warning during transient watchdog removal: \(error.localizedDescription, privacy: .public)")
+        }
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            try FileManager.default.removeItem(at: plistURL)
+        }
+        if FileManager.default.fileExists(atPath: relaunchHistoryURL.path) {
+            try? FileManager.default.removeItem(at: relaunchHistoryURL)
+        }
+        isPlistInstalled = false
     }
 
     func uninstallCompletely() throws {
@@ -251,9 +318,31 @@ final class WatchdogService: WatchdogControlling {
     }
 
     func buildLaunchAgentPlistDictionary() -> [String: Any] {
-        [
+        // A short-lived "open" command combined with KeepAlive.PathState is restarted every
+        // ThrottleInterval for as long as the flag exists, which would steal focus all session.
+        // Instead run one long-lived watcher that only opens StudyLock when its process is gone.
+        // Launch by bundle identifier first when running from an App Translocation path (that
+        // temp path is dead after Force Quit), otherwise prefer the exact recorded app path.
+        let bundleID = appBundleIdentifierProvider()
+        let appPath = appBundlePathProvider()
+        let openCommand = appPath.contains("/AppTranslocation/")
+            ? "/usr/bin/open -b \"$2\" >/dev/null 2>&1 || /usr/bin/open -a \"$3\" >/dev/null 2>&1"
+            : "/usr/bin/open -a \"$3\" >/dev/null 2>&1 || /usr/bin/open -b \"$2\" >/dev/null 2>&1"
+        let watcherScript = [
+            "while [ -f \"$1\" ]; do",
+            "  if ! /usr/bin/pgrep -x StudyLock >/dev/null 2>&1; then",
+            "    \(openCommand)",
+            "    exit 0",
+            "  fi",
+            "  /bin/sleep 2",
+            "done"
+        ].joined(separator: "\n")
+        return [
             "Label": Self.launchAgentLabel,
-            "ProgramArguments": ["/usr/bin/open", "-a", appBundlePathProvider()],
+            "ProgramArguments": [
+                "/bin/sh", "-c", watcherScript, "studylock-watchdog",
+                armedFlagURL.path, bundleID, appPath
+            ],
             "KeepAlive": [
                 "PathState": [
                     armedFlagURL.path: true

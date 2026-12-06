@@ -14,7 +14,7 @@ Ordinary upgrades replace only `/Applications/StudyLock.app`. Your study environ
 | **Restriction State & Consent** | `~/Library/Application Support/StudyLock/restriction_state.json`, `restriction_authorization.json` | **Yes** |
 | **Rate Limiter & Audit Log** | `~/Library/Application Support/StudyLock/rate_limit_state.json`, `security_audit.json` | **Yes** |
 | **macOS Login Keychain** | Service `com.studylock.app.security` (`guardian.password.v1`, `guardian.recovery.v1`, `integrity.hmac_key.v1`) | **Yes** |
-| **Optional Watchdog LaunchAgent** | `~/Library/LaunchAgents/com.studylock.watchdog.plist` (`com.studylock.watchdog`) | **Yes** |
+| **Force-Quit Protection LaunchAgent** | `~/Library/LaunchAgents/com.studylock.watchdog.plist` (`com.studylock.watchdog`) | **Yes** (auto-installed for locked sessions) |
 | **Saved Window State** | `~/Library/Saved Application State/com.studylock.app.savedState` | Safe to keep or auto-refreshed |
 
 > [!NOTE]
@@ -50,4 +50,4 @@ Ordinary upgrades replace only `/Applications/StudyLock.app`. Your study environ
 ### Upgrading After a Crash or Unexpected Termination
 If StudyLock crashed during an active session and you upgrade before relaunching:
 - On next launch, `SessionEngine.recoverOnLaunch()` reads `StudyLock.store` and `active_session.json`, verifies `SessionIntegrityManifest` with your existing Keychain `integrity.hmac_key.v1`, restores the active countdown (or completes it if elapsed while closed), and reconciles any leftover `restriction_state.json`.
-- If you installed Watchdog when the previous `.app` lived outside `/Applications/`, toggle **Settings > Optional Relaunch Watchdog** off and back on once after moving to `/Applications/StudyLock.app` so `ProgramArguments` points to `/Applications/StudyLock.app/Contents/MacOS/StudyLock`.
+- If the previous `.app` lived outside `/Applications/`, start one study session after moving to `/Applications/StudyLock.app`. The LaunchAgent plist is rewritten automatically for each locked session and relaunches by bundle identifier, with the recorded app path as a fallback.

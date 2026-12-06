@@ -24,7 +24,8 @@ enum BrowserNavigationValidator {
 
     static func parseAddressBarInput(
         _ rawInput: String,
-        searchProvider: BrowserSearchProvider = .google
+        searchProvider: BrowserSearchProvider = .google,
+        allowSearch: Bool = true
     ) -> BrowserAddressInputResult {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -32,6 +33,9 @@ enum BrowserNavigationValidator {
         }
 
         if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            guard allowSearch else {
+                return .blocked(reason: .searchDisabled, rawInput: rawInput)
+            }
             guard let url = searchProvider.searchURL(for: trimmed) else {
                 return .blocked(reason: .invalidURL, rawInput: rawInput)
             }
@@ -66,6 +70,9 @@ enum BrowserNavigationValidator {
            !trimmed.contains("/"),
            !trimmed.hasPrefix("["),
            !trimmed.lowercased().hasPrefix("localhost") {
+            guard allowSearch else {
+                return .blocked(reason: .searchDisabled, rawInput: trimmed)
+            }
             guard let url = searchProvider.searchURL(for: trimmed) else {
                 return .blocked(reason: .invalidURL, rawInput: trimmed)
             }

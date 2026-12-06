@@ -28,7 +28,10 @@
 - Persists `security_audit.json` with SHA-256 HMAC chaining (`previousEventHMAC` -> `eventHMAC`) across up to 500 recent events.
 - Sanitizes context strings and strictly excludes passwords, recovery keys, URLs, and browsing content.
 
-## 7. Optional LaunchAgent Watchdog (`WatchdogService`)
-- Evaluated and implemented as **opt-in, disabled by default** (`AppPreferences.watchdogEnabled == false`).
-- Uses `~/Library/LaunchAgents/com.studylock.watchdog.plist` with `KeepAlive.PathState` watching `watchdog_armed.flag` and `ThrottleInterval = 15`.
-- Disarms automatically on normal completion, authorized cancellation, normal quit (`willTerminate`), and whenever `WatchdogLoopGuard` detects 3 launches within 90 seconds.
+## 7. Force-Quit Protection (`WatchdogService`)
+- Installs and arms `~/Library/LaunchAgents/com.studylock.watchdog.plist` **automatically for every locked session**, including when the user has not opted into a persistent install (`AppPreferences.watchdogEnabled` only controls whether the plist survives while idle).
+- Uses `KeepAlive.PathState` watching `watchdog_armed.flag` and `ThrottleInterval = 15`.
+- Runs one long-lived watcher that checks `pgrep -x StudyLock` every 2 seconds and opens StudyLock only when the process is absent. A short-lived `open` command under `KeepAlive.PathState` would be restarted every throttle interval and steal focus; the watcher avoids that loop.
+- Force Quit / `kill -9` sends `SIGKILL` and skips `applicationShouldTerminate` / `willTerminate`, so the watcher relaunches StudyLock and `recoverOnLaunch()` re-engages restrictions before the UI is usable. App Translocation paths are handled by launching through the bundle identifier when needed.
+- Disarms automatically on normal completion, authorized cancellation, and any normal quit that macOS allows to proceed (`willTerminate`). While a session is locked, an ordinary `Cmd+Q` is blocked by `applicationShouldTerminate` until the session ends or the Guardian authorizes a controlled quit.
+- Loop breaker: 3 launches within 90 seconds disarms only when no locked session is persisted. When a locked session is persisted, it records the loop after 8 launches in 180 seconds but **never removes the armed flag**, so repeated force quits cannot disable the lock.

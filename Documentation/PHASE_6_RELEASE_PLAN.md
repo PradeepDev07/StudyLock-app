@@ -10,7 +10,7 @@
   - Application bundle: `/Applications/StudyLock.app`
   - Application Support (`~/Library/Application Support/StudyLock/`): `StudyLock.store` (+ `-wal`/`-shm`), `active_session.json`, `restriction_state.json`, `restriction_authorization.json`, `rate_limit_state.json`, `security_audit.json`, optional `watchdog_armed.flag` & `watchdog_relaunch_history.json`
   - Legacy macOS Keychain (`service = com.studylock.app.security`): `guardian.password.v1`, `guardian.recovery.v1`, `integrity.hmac_key.v1`
-  - Optional Watchdog LaunchAgent: `~/Library/LaunchAgents/com.studylock.watchdog.plist` (`com.studylock.watchdog`)
+  - Force-Quit Protection LaunchAgent: `~/Library/LaunchAgents/com.studylock.watchdog.plist` (`com.studylock.watchdog`), auto-installed for locked sessions
 - **Verified Baseline CI:** Run `#46678578236` (`Job 142753252484`, commit `3747f81`; docs finalized at `65ef79e`) passed `77/77` automated tests with `0` Swift compiler warnings, Release `arm64` build, strict ad-hoc signature verification, and `StudyLock-arm64.zip` (`1,309,083` bytes).
 
 ---

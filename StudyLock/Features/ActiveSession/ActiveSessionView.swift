@@ -71,6 +71,15 @@ struct ActiveSessionView: View {
                 }
             }
 
+            if let watchdogError = coordinator.watchdogService?.status.lastError {
+                CardContainer(padding: StudyLockSpacing.sm) {
+                    Label("Force-quit protection is not armed: \(watchdogError)", systemImage: "exclamationmark.triangle.fill")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.dangerCrimson)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             CardContainer(padding: StudyLockSpacing.xxl) {
                 VStack(spacing: StudyLockSpacing.lg) {
                     Text("REMAINING TIME")

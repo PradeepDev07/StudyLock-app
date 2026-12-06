@@ -211,11 +211,11 @@ final class SessionIntegrityRecoveryAndWatchdogTests: XCTestCase {
 
         // Rapid relaunch loop breaker disarms flag on 3rd launch inside 90s window
         watchdog.armForActiveSession()
-        XCTAssertFalse(watchdog.recordLaunchAndCheckLoopBreaker())
+        XCTAssertFalse(watchdog.recordLaunchAndCheckLoopBreaker(hasPersistedLock: false))
         clock.advance(seconds: 10)
-        XCTAssertFalse(watchdog.recordLaunchAndCheckLoopBreaker())
+        XCTAssertFalse(watchdog.recordLaunchAndCheckLoopBreaker(hasPersistedLock: false))
         clock.advance(seconds: 10)
-        XCTAssertTrue(watchdog.recordLaunchAndCheckLoopBreaker())
+        XCTAssertTrue(watchdog.recordLaunchAndCheckLoopBreaker(hasPersistedLock: false))
         XCTAssertTrue(watchdog.didTripLoopBreaker)
         XCTAssertFalse(watchdog.isArmed)
 
@@ -224,5 +224,89 @@ final class SessionIntegrityRecoveryAndWatchdogTests: XCTestCase {
         XCTAssertFalse(watchdog.isEnabled)
         XCTAssertFalse(watchdog.isPlistInstalled)
         XCTAssertGreaterThanOrEqual(launchctl.bootedOutLabels.count, 1)
+    }
+
+    @MainActor
+    func testForceQuitProtectionArmsSessionOnlyWhenOptInIsDisabled() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockWatchdogSessionOnlyTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let launchAgentsDir = tempDir.appendingPathComponent("LaunchAgents", isDirectory: true)
+        let supportDir = tempDir.appendingPathComponent("Support", isDirectory: true)
+        let launchctl = MockLaunchctlController()
+        let clock = MockClockSource(now: Date(timeIntervalSince1970: 1_700_000_000))
+        let integrity = SessionIntegrityService(keychain: InMemoryKeychainStore())
+        let auditLog = SecurityAuditLog(integrityService: integrity, clock: clock, fileURL: tempDir.appendingPathComponent("audit.json"))
+
+        let watchdog = WatchdogService(
+            launchAgentDirectoryURL: launchAgentsDir,
+            supportDirectoryURL: supportDir,
+            appBundlePathProvider: { "/Applications/StudyLock.app" },
+            launchctl: launchctl,
+            clock: clock,
+            auditLog: auditLog,
+            initiallyEnabled: false
+        )
+
+        // Starting a locked session must protect against Force Quit (SIGKILL) even when the
+        // user never opted into a permanently installed LaunchAgent.
+        watchdog.armForActiveSession()
+        XCTAssertFalse(watchdog.isEnabled)
+        XCTAssertTrue(watchdog.isArmed)
+        XCTAssertTrue(watchdog.isPlistInstalled)
+        XCTAssertEqual(launchctl.bootstrappedURLs.count, 1)
+
+        // The agent is a single long-lived watcher, not a short-lived "open" command that
+        // KeepAlive would restart every throttle interval while the flag exists.
+        let plist = watchdog.buildLaunchAgentPlistDictionary()
+        let arguments = try XCTUnwrap(plist["ProgramArguments"] as? [String])
+        XCTAssertEqual(arguments.first, "/bin/sh")
+        XCTAssertTrue(arguments.contains { $0.contains("pgrep -x StudyLock") })
+        XCTAssertTrue(arguments.contains { $0.contains("/usr/bin/open -b") })
+
+        // Disabling protection mid-lock would itself be a bypass.
+        XCTAssertThrowsError(try watchdog.setEnabled(false)) { error in
+            XCTAssertEqual(error as? WatchdogError, .cannotDisableWhileArmed)
+        }
+
+        // Ending the session removes the transient background item again.
+        watchdog.disarm(reason: "Session completed")
+        XCTAssertFalse(watchdog.isArmed)
+        XCTAssertFalse(watchdog.isPlistInstalled)
+        XCTAssertGreaterThanOrEqual(launchctl.bootedOutLabels.count, 1)
+    }
+
+    @MainActor
+    func testLoopBreakerKeepsProtectionArmedWhenLockIsPersisted() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StudyLockWatchdogPersistedLockTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let launchAgentsDir = tempDir.appendingPathComponent("LaunchAgents", isDirectory: true)
+        let supportDir = tempDir.appendingPathComponent("Support", isDirectory: true)
+        let launchctl = MockLaunchctlController()
+        let clock = MockClockSource(now: Date(timeIntervalSince1970: 1_700_000_000))
+        let integrity = SessionIntegrityService(keychain: InMemoryKeychainStore())
+        let auditLog = SecurityAuditLog(integrityService: integrity, clock: clock, fileURL: tempDir.appendingPathComponent("audit.json"))
+
+        let watchdog = WatchdogService(
+            launchAgentDirectoryURL: launchAgentsDir,
+            supportDirectoryURL: supportDir,
+            appBundlePathProvider: { "/Applications/StudyLock.app" },
+            launchctl: launchctl,
+            clock: clock,
+            auditLog: auditLog,
+            initiallyEnabled: false
+        )
+
+        watchdog.armForActiveSession()
+        for _ in 0..<WatchdogService.maxRelaunchesWithPersistedLock {
+            _ = watchdog.recordLaunchAndCheckLoopBreaker(hasPersistedLock: true)
+        }
+
+        XCTAssertTrue(watchdog.didTripLoopBreaker)
+        XCTAssertTrue(watchdog.isArmed, "A persisted lock must never be disarmed by repeat force quits.")
+        XCTAssertTrue(watchdog.isPlistInstalled)
     }
 }

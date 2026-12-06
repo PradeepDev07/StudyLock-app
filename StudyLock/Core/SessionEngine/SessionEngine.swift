@@ -749,8 +749,6 @@ final class SessionEngine {
         hasHandledTermination = false
         integrityStatus = .notApplicable
 
-        let trippedLoopBreaker = watchdogService?.recordLaunchAndCheckLoopBreaker() ?? false
-
         let persistedActive: [StudySessionRecord]
         do {
             persistedActive = try persistenceService.fetchActiveSessions()
@@ -762,6 +760,14 @@ final class SessionEngine {
         }
 
         let snapshotResult = snapshotStore.loadAndValidate(at: clock.now, clock: clock)
+        let hasPersistedLock: Bool
+        switch snapshotResult {
+        case .validActive, .expired, .integrityFailed:
+            hasPersistedLock = true
+        case .invalid, .none:
+            hasPersistedLock = !persistedActive.isEmpty
+        }
+        let trippedLoopBreaker = watchdogService?.recordLaunchAndCheckLoopBreaker(hasPersistedLock: hasPersistedLock) ?? false
 
         switch snapshotResult {
         case let .integrityFailed(tamperedSnapshot, reason):
@@ -845,7 +851,10 @@ final class SessionEngine {
         case let .validActive(snapshot):
             let outcome = recoverFromSnapshot(snapshot, isExpired: false, persistedActive: persistedActive)
             if trippedLoopBreaker {
-                recoveryNotice = [recoveryNotice, "Watchdog rapid-relaunch safety tripped and disarmed Watchdog."].compactMap { $0 }.joined(separator: " ")
+                let watchdogSuffix = (watchdogService?.status.isArmed == true)
+                    ? "Rapid relaunch loop detected; force-quit protection remains armed."
+                    : "Watchdog rapid-relaunch safety tripped and disarmed the watchdog."
+                recoveryNotice = [recoveryNotice, watchdogSuffix].compactMap { $0 }.joined(separator: " ")
             }
             return outcome
 

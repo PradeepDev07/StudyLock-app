@@ -2,7 +2,7 @@
 ## Accountability, Anti-Bypass, Recovery & Reliability Hardening
 
 **Approved Configuration:**
-- **Optional Watchdog:** Opt-in, disabled by default (`WatchdogService` behind `LaunchctlControlling`, `PathState` `KeepAlive`, `ThrottleInterval = 15s`, rapid-crash loop breaker, one-click uninstall).
+- **Force-Quit Protection:** Automatically installed and armed for every locked session (`WatchdogService` behind `LaunchctlControlling`, `PathState` `KeepAlive`, `ThrottleInterval = 15s`, persisted-lock-aware loop breaker, one-click uninstall).
 - **Guardian Enforcement Mode:** Opt-in Guardian setup; once configured, strictly required for early session cancellation, quit-during-lock, mid-session App Guard revocation, and credential modifications.
 - **Cryptography & Storage:** `CommonCrypto` `CCKeyDerivationPBKDF` (`PBKDF2-HMAC-SHA256`, 32-byte `SecRandomCopyBytes` salt, 32-byte derived key, `310,000` iterations) + Legacy macOS Keychain (`SecItemAdd` / `SecItemCopyMatching` / `SecItemUpdate` / `SecItemDelete` without `kSecUseDataProtectionKeychain`, compatible with ad-hoc CI signing) + `CryptoKit` `HMAC<SHA256>` for session/snapshot/audit integrity.
 
@@ -52,6 +52,6 @@ Features/Security/
 1. **Stage 1–2:** `PasswordHasher`, `RecoveryKeyGenerator`, `KeychainCredentialStore` (`LegacyMacOSKeychainStore`).
 2. **Stage 3–4:** `AuthorizationRateLimiter`, `SecurityAuditLog`, `GuardianAuthorizationService` (setup, verify, change, recovery, removal).
 3. **Stage 5–6:** `SessionIntegrityService`, `ActiveSessionSnapshotStore` v3 (`integrityTag` + `sessionGeneration` + v1/v2 migration), `RestrictionRecoveryStore` integrity tags, `RestrictionLifecycleState.uncertain`, `SessionEngine` & `RestrictionEngine` recovery hardening.
-4. **Stage 7–8:** `WatchdogService` evaluation & opt-in `LaunchAgent` with `WatchdogLoopGuard`.
+4. **Stage 7–8:** `WatchdogService` force-quit protection with an automatically armed `LaunchAgent` and persisted-lock-aware loop breaker.
 5. **Stage 9–10:** Guardian Setup/Auth/Audit UI, `SettingsView`, `ActiveSessionView`, `SessionSetupView`, `RootContainerView`, and comprehensive `Tests/SecurityTests/`.
 6. **Stage 11–13:** Documentation (`PHASE_5_SECURITY_ARCHITECTURE.md`, `PHASE_5_TEST_RESULTS.md`, `SECURITY_LIMITATIONS.md`, `MANUAL_VERIFICATION_CHECKLIST.md`, `BUILD_STATUS.md`, `ROADMAP.md`, `README.md`) and full CI verification on `macos-26` (`arm64`).

@@ -4,14 +4,14 @@ Follow these steps in order so restrictions, optional LaunchAgents, and Keychain
 
 ---
 
-## Step 1 — End Any Locked Session & Disable Watchdog (Recommended)
+## Step 1 — End Any Locked Session & Remove Force-Quit Protection (Recommended)
 
 1. Open **StudyLock**.
-2. If a study session is active, allow it to complete or end it cleanly (entering your Guardian password if configured) so all restrictions deactivate cleanly.
-3. Go to **Settings > Optional Relaunch Watchdog (LaunchAgent)** and click **Disable & Remove Watchdog Plist** if enabled.
+2. If a study session is active, allow it to complete or end it cleanly (entering your Guardian password if configured) so all restrictions deactivate cleanly. The session-only force-quit LaunchAgent is removed automatically when the session ends.
+3. If you opted into **Keep LaunchAgent installed between sessions**, go to **Settings > Force-Quit Protection (LaunchAgent)** and click **Disable & Remove Watchdog Plist**.
 4. Quit StudyLock (`Cmd+Q`).
 
-*(If Watchdog was enabled and StudyLock is already closed/removed, unload the LaunchAgent manually in Terminal:)*
+*(If the LaunchAgent is still installed and StudyLock is already closed/removed, unload it manually in Terminal:)*
 ```bash
 launchctl bootout "gui/$(id -u)/com.studylock.watchdog" 2>/dev/null || true
 rm -f ~/Library/LaunchAgents/com.studylock.watchdog.plist

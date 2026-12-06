@@ -126,7 +126,10 @@ final class BrowserTabController {
     func navigateToAddressBarInput() {
         switch BrowserNavigationValidator.parseAddressBarInput(
             state.addressBarText,
-            searchProvider: browserSettings.effectiveSearchProvider
+            searchProvider: browserSettings.effectiveSearchProvider,
+            // Never synthesize a search-engine URL inside a locked session: the query would
+            // either load a non-allowed site or leak google.com into the block overlay.
+            allowSearch: !isEnforcingAllowlist
         ) {
         case let .loadableURL(url):
             navigate(to: url)
@@ -520,15 +523,32 @@ final class BrowserTabController {
         }
     }
 
+    /// WKWebView is WebKit - the same engine as Safari - but its stock user agent omits the
+    /// Safari/Version tokens. Some sites then serve legacy or degraded pages that feel slow.
+    /// Advertising the host Safari version keeps sites on their modern WebKit path.
+    /// (WebKit already shares one WebContent process pool across WKWebViews on macOS 12+.)
+    static var safariCompatibleUserAgentSuffix: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let safariMajor = version.majorVersion >= 26
+            ? version.majorVersion
+            : version.majorVersion + 3
+        return "Version/\(safariMajor).\(max(0, version.minorVersion)) Safari/605.1.15"
+    }
+
     static func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = WKWebsiteDataStore.default()
+        configuration.applicationNameForUserAgent = safariCompatibleUserAgentSuffix
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        return WKWebView(
+        let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 800, height: 600),
             configuration: configuration
         )
+        webView.allowsMagnification = true
+        webView.allowsLinkPreview = true
+        return webView
     }
 
     private static let faviconScript = """
@@ -602,7 +622,10 @@ final class BrowserTabController {
         observations.forEach { $0.invalidate() }
         observations = [
             webView.observe(\.estimatedProgress, options: [.initial, .new]) { [weak self] view, _ in
-                let progress = view.estimatedProgress
+                let rawProgress = view.estimatedProgress
+                // Quantize to 1% so WebKit progress callbacks do not invalidate the SwiftUI
+                // browser layout on every animation frame while a heavy page is loading.
+                let progress = rawProgress >= 0.999 ? 1.0 : (rawProgress * 100).rounded(.down) / 100
                 let canGoBack = view.canGoBack
                 let canGoForward = view.canGoForward
                 Task { @MainActor [weak self] in

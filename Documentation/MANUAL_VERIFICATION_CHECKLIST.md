@@ -31,6 +31,7 @@
 - [ ] Close an inactive tab and then the active tab; verify the previous tab becomes active. Close the last tab and verify a fresh empty tab remains.
 - [ ] Verify `Cmd+L` focuses and selects the address bar, bare domains submit, search phrases use the configured provider, and a new tab focuses the address bar; verify `Cmd+T`, `Cmd+W`, `Cmd+R`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, and `Cmd+Option+Left/Right` act on the browser tabs.
 - [ ] Configure Google or DuckDuckGo as the environment search provider, save the environment, and verify address-bar searches use that provider while website URLs still navigate directly.
+- [ ] During a locked session, type a search phrase such as `study plan` and verify the browser refuses to synthesize a search URL; type `google.com` and verify the allowlist blocks it and only the Study Browser's blocked-navigation notice is shown.
 - [ ] Verify the Home control opens the configured homepage and remains unavailable when no homepage is configured.
 - [ ] Verify Back, Forward, Reload, Stop, and loading progress bar work smoothly.
 - [ ] Attempt to navigate to a disallowed domain (e.g. `https://youtube.com`), lookalike (`https://evilgithub.com`), IP URL (`http://127.0.0.1`), and `javascript:alert(1)`; verify the Blocked Navigation screen appears without crashing and **Return to Study** works.
@@ -69,7 +70,7 @@
 - [ ] Test **Change Password**, **Regenerate Recovery Key**, and **Remove Guardian** (confirm removal is blocked while a session is locked and succeeds when idle).
 - [ ] Quit StudyLock cleanly during an active session, manually alter `durationSeconds` in `~/Library/Application Support/StudyLock/active_session.json`, relaunch StudyLock, and verify **Integrity Verification Failed** + **Uncertain** restriction recovery UI appears (without erasing session history).
 - [ ] Open **Settings > View Audit Events** and verify chronological events, valid HMAC chain badge, and zero plaintext passwords, recovery keys, or URLs.
-- [ ] Enable **Optional Relaunch Watchdog** in **Settings**, verify `~/Library/LaunchAgents/com.studylock.watchdog.plist` is created and macOS Login Items notification is transparent, start a session, `kill -9` StudyLock, confirm `launchd` reopens StudyLock (~15s throttle) and recovers the session; then complete the session and click **Disable & Remove Watchdog Plist** to verify clean removal.
+- [ ] Start a session with the preference **Keep LaunchAgent installed between sessions** off, verify `~/Library/LaunchAgents/com.studylock.watchdog.plist` is created automatically and macOS Login Items notification is transparent, `kill -9` StudyLock, confirm the watcher reopens StudyLock within a few seconds and recovers the locked session; then complete the session and verify the session-only plist, watcher, and armed flag were removed.
 
 ## 7. Phase 6 — Release Packaging, Signing, Install, Upgrade & Uninstall
 - [ ] Download the release ZIP + `.sha256` (e.g. `StudyLock-<tag>-arm64.zip`) and confirm `shasum -a 256 -c` outputs `OK`.
@@ -104,7 +105,7 @@
 - [ ] Confirm neither Brave Browser nor the second application is terminated or hidden after unlocking.
 - [ ] Inspect Unified Logs (`log show --predicate 'subsystem == "com.studylock.app" && category != ""' --last 5m | grep UnlockTrace`) to verify `op=appGuardDeactivate result=deactivated` precedes `op=sessionUnlocked` (and zero plaintext passwords appear).
 - [ ] Repeat the unlock -> Brave launch sequence across multiple consecutive sessions (`Session 1 -> Guardian Unlock -> Brave Launch -> Session 2 -> Guardian Unlock -> Brave Launch`).
-- [ ] Enable **Optional Relaunch Watchdog**, run a session, unlock with Guardian password, confirm Watchdog disarms (`watchdog_armed.flag` removed) and launching Brave does not relaunch restrictions.
+- [ ] Run a session (the LaunchAgent arms automatically), unlock with the Guardian password, confirm force-quit protection disarms (`watchdog_armed.flag` removed) and launching Brave does not relaunch restrictions.
 - [ ] Quit and relaunch StudyLock after unlocking and confirm restrictions do not re-engage on startup.
 - [ ] Start a brand-new active session afterward and confirm Brave Browser blocking works strictly again while active.
 

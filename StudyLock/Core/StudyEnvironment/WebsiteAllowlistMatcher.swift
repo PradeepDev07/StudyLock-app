@@ -48,6 +48,7 @@ enum WebsiteBlockReason: Equatable, Sendable {
     case unsupportedScheme(String)
     case ipAddressBlocked(String)
     case invalidURL
+    case searchDisabled
 
     var userMessage: String {
         switch self {
@@ -61,6 +62,8 @@ enum WebsiteBlockReason: Equatable, Sendable {
             "Direct IP address navigation (\(ip)) is blocked in StudyLock."
         case .invalidURL:
             "The requested URL could not be validated."
+        case .searchDisabled:
+            "Web search is disabled while a study session is locked. Enter an address from the allowed websites instead."
         }
     }
 }

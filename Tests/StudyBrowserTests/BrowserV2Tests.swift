@@ -43,6 +43,19 @@ final class BrowserV2Tests: XCTestCase {
             BrowserNavigationValidator.parseAddressBarInput("github"),
             .loadableURL(try XCTUnwrap(URL(string: "https://www.google.com/search?q=github")))
         )
+        // Locked sessions must never synthesize a search-engine URL (google.com included).
+        XCTAssertEqual(
+            BrowserNavigationValidator.parseAddressBarInput("study plan", allowSearch: false),
+            .blocked(reason: .searchDisabled, rawInput: "study plan")
+        )
+        XCTAssertEqual(
+            BrowserNavigationValidator.parseAddressBarInput("github", allowSearch: false),
+            .blocked(reason: .searchDisabled, rawInput: "github")
+        )
+        XCTAssertEqual(
+            BrowserNavigationValidator.parseAddressBarInput("github.com", allowSearch: false),
+            .loadableURL(try XCTUnwrap(URL(string: "https://github.com")))
+        )
         XCTAssertEqual(
             BrowserNavigationValidator.parseAddressBarInput("javascript:alert(1)"),
             .blocked(reason: .unsupportedScheme("javascript"), rawInput: "javascript:alert(1)")
@@ -536,5 +549,17 @@ final class BrowserV2Tests: XCTestCase {
         XCTAssertEqual(webView.title, title)
         XCTAssertEqual(controller.pageTitle, title)
         XCTAssertTrue(controller.isWebViewAttached)
+    }
+
+    @MainActor
+    func testWebViewUsesModernSafariUserAgentAndSharedDataStore() throws {
+        let first = BrowserTabController.makeWebView()
+        let second = BrowserTabController.makeWebView()
+
+        let suffix = try XCTUnwrap(first.configuration.applicationNameForUserAgent)
+        XCTAssertTrue(suffix.contains("Version/"), "Sites need a Safari version token to avoid legacy fallbacks.")
+        XCTAssertTrue(suffix.contains("Safari/605.1.15"))
+        XCTAssertTrue(first.configuration.websiteDataStore === WKWebsiteDataStore.default())
+        XCTAssertTrue(first.allowsMagnification)
     }
 }

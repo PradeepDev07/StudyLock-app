@@ -289,32 +289,60 @@ struct SettingsView: View {
 
     private func watchdogCard(preferences: AppPreferences) -> some View {
         let watchdogStatus = coordinator.watchdogService?.status
+        let protectionFailed = watchdogStatus?.lastError != nil
 
         return CardContainer {
             VStack(alignment: .leading, spacing: StudyLockSpacing.md) {
                 HStack {
-                    Text("Optional Relaunch Watchdog (LaunchAgent)")
+                    Text("Force-Quit Protection (LaunchAgent)")
                         .font(StudyLockTypography.sectionTitle)
                         .foregroundStyle(StudyLockTheme.primaryText)
                     Spacer()
-                    StatusBadge(
-                        title: (watchdogStatus?.isEnabled ?? false) ? "Enabled (Opt-In)" : "Disabled (Default)",
-                        systemImage: (watchdogStatus?.isEnabled ?? false) ? "arrow.clockwise.circle.fill" : "pause.circle",
-                        tone: (watchdogStatus?.isEnabled ?? false) ? .accent : .neutral
-                    )
+                    if protectionFailed {
+                        StatusBadge(
+                            title: "Protection Error",
+                            systemImage: "exclamationmark.triangle.fill",
+                            tone: .warning
+                        )
+                    } else if watchdogStatus?.isArmed == true {
+                        StatusBadge(
+                            title: "Armed (Locked Session)",
+                            systemImage: "bolt.shield.fill",
+                            tone: .brand
+                        )
+                    } else if watchdogStatus?.isEnabled == true {
+                        StatusBadge(
+                            title: "Installed (Idle)",
+                            systemImage: "arrow.clockwise.circle.fill",
+                            tone: .accent
+                        )
+                    } else {
+                        StatusBadge(
+                            title: "Session-Only (Auto)",
+                            systemImage: "lock.shield",
+                            tone: .neutral
+                        )
+                    }
                 }
 
-                Text("When enabled, StudyLock writes a transparent LaunchAgent at ~/Library/LaunchAgents/com.studylock.watchdog.plist using PathState KeepAlive so macOS relaunches StudyLock if it crashes or is killed mid-session (15s throttle + automatic loop-breaker if 3 rapid relaunches occur). An administrator can still unload it via launchctl bootout.")
+                Text("macOS Force Quit sends SIGKILL, so no app can intercept it with a normal quit handler. While a session is locked, StudyLock automatically installs and arms a transparent LaunchAgent at ~/Library/LaunchAgents/com.studylock.watchdog.plist. If StudyLock is force-quit or crashes, the watcher normally relaunches it within a few seconds (repeated crash loops are throttled) and launch recovery restores the lock before the app is usable. The session-only plist is removed when the session ends unless you keep it installed below. macOS may show a one-time Background Items Added notification, and an administrator can still unload the agent with launchctl bootout.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
 
-                Toggle("Enable LaunchAgent Watchdog during active sessions", isOn: Binding(
+                if let error = watchdogStatus?.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(StudyLockTypography.caption)
+                        .foregroundStyle(StudyLockTheme.dangerCrimson)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Toggle("Keep LaunchAgent installed between sessions", isOn: Binding(
                     get: { preferences.watchdogEnabled },
                     set: { enabled in
                         toggleWatchdog(enabled, preferences: preferences)
                     }
                 ))
-                .disabled(!isEditable)
+                .disabled(!isEditable || watchdogStatus?.isArmed == true)
 
                 if let watchdogStatus, watchdogStatus.isPlistInstalled {
                     WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.sm, verticalSpacing: StudyLockSpacing.xs) {
@@ -328,7 +356,7 @@ struct SettingsView: View {
                             toggleWatchdog(false, preferences: preferences)
                         }
                         .buttonStyle(DestructiveActionButtonStyle())
-                        .disabled(!isEditable)
+                        .disabled(!isEditable || watchdogStatus.isArmed)
                     }
                 }
             }
@@ -546,8 +574,8 @@ struct SettingsView: View {
             coordinator.saveContext(modelContext)
             settingsErrorMessage = nil
             settingsSuccessMessage = enabled
-                ? "Optional Watchdog enabled (dormant until a session is active)."
-                : "Optional Watchdog disabled and LaunchAgent plist removed."
+                ? "Force-quit LaunchAgent will stay installed between sessions (dormant until a session is active)."
+                : "Force-quit LaunchAgent disabled and plist removed."
         } catch {
             settingsErrorMessage = error.localizedDescription
         }

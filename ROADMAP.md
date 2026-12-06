@@ -54,7 +54,7 @@
 - [x] Implement `SessionIntegrityService` (HMAC-SHA256 manifest across `ActiveSessionSnapshot` v3, `StudySessionRecord`, and `PersistedRestrictionState` v2)
 - [x] Harden `RestrictionEngine` & `SessionEngine` with `.uncertain` restriction state and provider health reconciliation
 - [x] Implement `SecurityAuditLog` (HMAC-chained tamper-evident event trail with zero secret/URL leakage)
-- [x] Evaluate and implement opt-in `WatchdogService` (`~/Library/LaunchAgents/com.studylock.watchdog.plist` with `PathState` `KeepAlive`, `ThrottleInterval = 15`, `WatchdogLoopGuard`, and clean removal)
+- [x] Implement automatic force-quit protection (`WatchdogService` with `~/Library/LaunchAgents/com.studylock.watchdog.plist`, `PathState` `KeepAlive`, long-lived watcher, persisted-lock-aware loop breaker, and clean removal)
 - [x] Implement Guardian Setup/Auth/Audit/Watchdog UI and add comprehensive `Tests/SecurityTests/` (`77/77` CI tests passing in run `#46678578236`)
 - [ ] Manual macOS verification on MacBook Air M1 (`macOS 26.6.2`) via `Documentation/MANUAL_VERIFICATION_CHECKLIST.md`
 

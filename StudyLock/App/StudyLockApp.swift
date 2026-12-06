@@ -1,3 +1,4 @@
+import AppKit
 import os
 import SwiftData
 import SwiftUI
@@ -98,6 +99,9 @@ struct StudyLockApp: App {
         self.lifecycleMonitor = SystemLifecycleMonitor(engine: engine)
         self.startupError = initError
         self._coordinator = State(initialValue: appCoordinator)
+        // Attach before the window appears so an immediate Cmd+Q cannot slip past the
+        // applicationShouldTerminate lock check during the first render.
+        appDelegate.coordinator = appCoordinator
     }
 
     var body: some Scene {
@@ -115,6 +119,13 @@ struct StudyLockApp: App {
         .defaultSize(width: 1180, height: 760)
         .commands {
             SidebarCommands()
+            CommandGroup(replacing: .appTermination) {
+                Button("Quit StudyLock") {
+                    NSApplication.shared.terminate(nil)
+                }
+                .keyboardShortcut("q", modifiers: .command)
+                .disabled(coordinator.isSessionLocked && !coordinator.allowControlledQuit)
+            }
         }
     }
 }

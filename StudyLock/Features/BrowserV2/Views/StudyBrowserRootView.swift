@@ -10,6 +10,19 @@ struct StudyBrowserRootView: View {
         coordinator.isBrowserImmersive
     }
 
+    private var addressPlaceholder: String {
+        browser.isEnforcingAllowlist ? "Enter an allowed website" : "Search or enter a website"
+    }
+
+    private var emptyStateMessage: String {
+        if let homepage = browser.browserSettings.validatedHomepageURL {
+            return "Study homepage: \(homepage.host ?? homepage.absoluteString)"
+        }
+        return browser.isEnforcingAllowlist
+            ? "Enter an allowed website address to begin browsing."
+            : "Search the web or enter a website address to begin browsing."
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let workspaceSize = isImmersive || coordinator.isBrowserWorkspaceFullscreen
@@ -384,7 +397,7 @@ struct StudyBrowserRootView: View {
             )
 
             TextField(
-                "Search or enter a website",
+                addressPlaceholder,
                 text: Binding(
                     get: { browser.addressBarText },
                     set: { browser.setAddressBarText($0) }
@@ -516,18 +529,14 @@ struct StudyBrowserRootView: View {
             Text("Study Browser")
                 .font(StudyLockTypography.sectionTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
-            Text(
-                browser.browserSettings.validatedHomepageURL.map {
-                    "Study homepage: \($0.host ?? $0.absoluteString)"
-                } ?? "Search the web or enter a website address to begin browsing."
-            )
-            .font(StudyLockTypography.body)
-            .foregroundStyle(StudyLockTheme.secondaryText)
-            .multilineTextAlignment(.center)
+            Text(emptyStateMessage)
+                .font(StudyLockTypography.body)
+                .foregroundStyle(StudyLockTheme.secondaryText)
+                .multilineTextAlignment(.center)
 
             HStack(spacing: StudyLockSpacing.xs) {
                 TextField(
-                    "Search or enter a website",
+                    addressPlaceholder,
                     text: Binding(
                         get: { browser.addressBarText },
                         set: { browser.setAddressBarText($0) }
@@ -540,7 +549,7 @@ struct StudyBrowserRootView: View {
                 .onSubmit {
                     browser.navigateToAddressBarInput()
                 }
-                .accessibilityLabel("Search or enter a website")
+                .accessibilityLabel(Text(addressPlaceholder))
 
                 Button("Go", action: browser.navigateToAddressBarInput)
                     .buttonStyle(PrimaryActionButtonStyle())
@@ -638,7 +647,7 @@ struct StudyBrowserRootView: View {
             HStack(spacing: StudyLockSpacing.xs) {
                 Image(systemName: "info.circle")
                     .foregroundStyle(StudyLockTheme.secondaryText)
-                Text("StudyLock's browser controls navigation only inside this window; external browsers are separate.")
+                Text("This browser uses macOS Safari's WebKit engine and enforces your allowlist, so non-allowed sites such as google.com cannot load. Safari.app itself cannot be limited to a URL allowlist, so external browsers stay blocked during a locked session.")
                     .font(StudyLockTypography.caption)
                     .foregroundStyle(StudyLockTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
