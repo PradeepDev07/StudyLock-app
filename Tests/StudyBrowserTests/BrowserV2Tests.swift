@@ -278,6 +278,24 @@ final class BrowserV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceCanResolveStablePerTabWebViews() throws {
+        let controller = makeController()
+        let firstTabID = controller.activeTabID
+        let firstWebView = try XCTUnwrap(controller.createWebView(forTab: firstTabID))
+        XCTAssertTrue(controller.createWebView(forTab: firstTabID) === firstWebView)
+
+        controller.newTab()
+        let secondTabID = controller.activeTabID
+        let secondWebView = try XCTUnwrap(controller.createWebView(forTab: secondTabID))
+        XCTAssertFalse(firstWebView === secondWebView)
+
+        controller.selectTab(firstTabID)
+        XCTAssertTrue(controller.createWebView(forTab: firstTabID) === firstWebView)
+        XCTAssertTrue(controller.createWebView() === firstWebView)
+        XCTAssertNil(controller.createWebView(forTab: UUID()))
+    }
+
+    @MainActor
     func testNewTabsInheritAndEnforceTheActiveSessionSnapshot() throws {
         let controller = makeController()
         let firstTabID = controller.activeTabID
@@ -561,5 +579,7 @@ final class BrowserV2Tests: XCTestCase {
         XCTAssertTrue(suffix.contains("Safari/605.1.15"))
         XCTAssertTrue(first.configuration.websiteDataStore === WKWebsiteDataStore.default())
         XCTAssertTrue(first.allowsMagnification)
+        XCTAssertTrue(first.allowsBackForwardNavigationGestures)
+        XCTAssertNotNil(first.underPageBackgroundColor)
     }
 }

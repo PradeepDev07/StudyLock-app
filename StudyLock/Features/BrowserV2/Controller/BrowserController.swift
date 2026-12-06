@@ -541,6 +541,7 @@ final class BrowserTabController {
         configuration.applicationNameForUserAgent = safariCompatibleUserAgentSuffix
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.preferences.isElementFullscreenEnabled = true
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         let webView = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -548,6 +549,13 @@ final class BrowserTabController {
         )
         webView.allowsMagnification = true
         webView.allowsLinkPreview = true
+        webView.allowsBackForwardNavigationGestures = true
+        webView.underPageBackgroundColor = NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return isDark
+                ? NSColor(calibratedRed: 0.063, green: 0.071, blue: 0.082, alpha: 1)
+                : NSColor(calibratedRed: 0.945, green: 0.925, blue: 0.886, alpha: 1)
+        }
         return webView
     }
 
@@ -790,6 +798,12 @@ final class BrowserController {
 
     func createWebView() -> WKWebView {
         activeController.createWebView()
+    }
+
+    /// Returns the lazily created WebKit view for a specific tab. The browser surface
+    /// uses this to keep inactive tabs alive while only one is installed in its host.
+    func createWebView(forTab id: UUID) -> WKWebView? {
+        tabControllers[id]?.createWebView()
     }
 
     func attachWebView(_ candidate: WKWebView) {
