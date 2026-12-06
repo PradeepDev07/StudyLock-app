@@ -69,12 +69,12 @@ final class BrandThemeTests: XCTestCase {
     func testDynamicLightAndDarkThemeSurfacesResolveDistinctPalette() {
         let colors = AppTheme.colors
 
-        XCTAssertEqual(colors.canvasBackgroundPair.light, ThemeRGB(hex: 0xF5F3EE))
-        XCTAssertEqual(colors.canvasBackgroundPair.dark, ThemeRGB(hex: 0x191B20))
-        XCTAssertEqual(colors.primarySurfacePair.light, ThemeRGB(hex: 0xFFFFFF))
-        XCTAssertEqual(colors.primarySurfacePair.dark, ThemeRGB(hex: 0x252832))
-        XCTAssertEqual(colors.primaryAccentPair.light, ThemeRGB(hex: 0xFF7900))
-        XCTAssertEqual(colors.primaryAccentPair.dark, ThemeRGB(hex: 0xFF7900))
+        XCTAssertEqual(colors.canvasBackgroundPair.light, ThemeRGB(hex: 0xF1ECE2))
+        XCTAssertEqual(colors.canvasBackgroundPair.dark, ThemeRGB(hex: 0x101215))
+        XCTAssertEqual(colors.primarySurfacePair.light, ThemeRGB(hex: 0xFFFCF7))
+        XCTAssertEqual(colors.primarySurfacePair.dark, ThemeRGB(hex: 0x1A1D22))
+        XCTAssertEqual(colors.primaryAccentPair.light, ThemeRGB(hex: 0xE55B05))
+        XCTAssertEqual(colors.primaryAccentPair.dark, ThemeRGB(hex: 0xFF8A3D))
         XCTAssertNotEqual(colors.canvasBackgroundPair.light, colors.canvasBackgroundPair.dark)
         XCTAssertNotEqual(colors.primarySurfacePair.light, colors.primarySurfacePair.dark)
     }
@@ -130,7 +130,7 @@ final class BrandThemeTests: XCTestCase {
             4.5
         )
 
-        // Primary orange CTA button foreground contrast (#191B20 on #FF7900 / #E86D00 / #D85F00)
+        // Primary orange CTA button foreground contrast (ink on the brand accent and its states).
         XCTAssertGreaterThanOrEqual(
             ThemeRGB.contrastRatio(colors.accentForegroundPair.light, colors.primaryAccentPair.light),
             4.5

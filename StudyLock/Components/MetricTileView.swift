@@ -9,24 +9,22 @@ struct MetricTileView: View {
 
     var body: some View {
         CardContainer(padding: StudyLockSpacing.md, fillHeight: true) {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.xs) {
+            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
                 HStack(alignment: .top, spacing: StudyLockSpacing.xs) {
-                    Text(title)
-                        .font(StudyLockTypography.caption)
+                    Text(title.uppercased())
+                        .font(StudyLockTypography.eyebrow)
+                        .tracking(1.0)
                         .foregroundStyle(StudyLockTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: StudyLockSpacing.xs)
-                    Image(systemName: systemImage)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(tone.foreground)
-                        .accessibilityHidden(true)
+                    IconTile(systemName: systemImage, tint: tone.foreground, size: 28)
                 }
 
                 Text(value)
                     .font(StudyLockTypography.metricValue)
                     .foregroundStyle(StudyLockTheme.primaryText)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
 
                 Spacer(minLength: 0)
 

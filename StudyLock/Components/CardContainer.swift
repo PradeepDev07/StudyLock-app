@@ -31,7 +31,17 @@ struct CardContainer<Content: View>: View {
             )
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous)
-                    .fill(elevated ? StudyLockTheme.elevatedSurface : StudyLockTheme.cardSurface)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                elevated ? StudyLockTheme.elevatedSurface : StudyLockTheme.cardSurface,
+                                (elevated ? StudyLockTheme.elevatedSurface : StudyLockTheme.cardSurface)
+                                    .opacity(0.94)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.cardRadius, style: .continuous)
@@ -39,6 +49,12 @@ struct CardContainer<Content: View>: View {
                         isHighlighted ? StudyLockTheme.primaryAccent.opacity(0.65) : StudyLockTheme.hairlineBorder,
                         lineWidth: isHighlighted ? 1.5 : 1
                     )
+            )
+            .shadow(
+                color: .black.opacity(isHighlighted ? 0.10 : 0.045),
+                radius: isHighlighted ? 18 : 10,
+                x: 0,
+                y: isHighlighted ? 8 : 4
             )
     }
 }

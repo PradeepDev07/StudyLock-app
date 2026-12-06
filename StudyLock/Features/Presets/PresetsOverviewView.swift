@@ -56,10 +56,14 @@ struct PresetsOverviewView: View {
 
     private var presetsHeaderTitle: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-            Text("Session Presets")
+            Text("RITUALS")
+                .font(StudyLockTypography.eyebrow)
+                .tracking(1.6)
+                .foregroundStyle(StudyLockTheme.accentText)
+            Text("Start from a ritual.")
                 .font(StudyLockTypography.pageTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
-            Text("Start from reusable profiles or duplicate presets for custom study routines.")
+            Text("Reusable profiles for the kinds of focus you return to.")
                 .font(StudyLockTypography.body)
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

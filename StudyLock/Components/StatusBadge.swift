@@ -40,10 +40,14 @@ struct StatusBadge: View {
             .font(StudyLockTypography.badge)
             .foregroundStyle(tone.foreground)
             .padding(.horizontal, StudyLockSpacing.xs + 2)
-            .padding(.vertical, StudyLockSpacing.xxs)
+            .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
                     .fill(tone.background)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: StudyLockSpacing.badgeRadius, style: .continuous)
+                    .stroke(tone.foreground.opacity(0.18), lineWidth: 1)
             )
     }
 

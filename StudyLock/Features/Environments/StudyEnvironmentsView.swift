@@ -124,10 +124,14 @@ struct StudyEnvironmentsView: View {
 
     private var envHeaderTitle: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-            Text("Study Environments")
+            Text("STUDY SPACES")
+                .font(StudyLockTypography.eyebrow)
+                .tracking(1.6)
+                .foregroundStyle(StudyLockTheme.accentText)
+            Text("Environments that hold the line.")
                 .font(StudyLockTypography.pageTitle)
                 .foregroundStyle(StudyLockTheme.primaryText)
-            Text("Configure reusable environments with allowed apps, websites, browser rules, and restriction policies.")
+            Text("Reusable boundaries for apps, websites, browser rules, and restriction policy.")
                 .font(StudyLockTypography.body)
                 .foregroundStyle(StudyLockTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

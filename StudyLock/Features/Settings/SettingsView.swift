@@ -32,9 +32,11 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-            Text("Settings, Security & Capabilities")
-                .font(StudyLockTypography.pageTitle)
-                .foregroundStyle(StudyLockTheme.primaryText)
+            PageHeader(
+                "Preferences",
+                title: "Settings, security & capabilities.",
+                subtitle: "Control how StudyLock protects a session, how it looks, and what it is allowed to do on this Mac."
+            )
 
             if let settingsSuccessMessage {
                 CardContainer(padding: StudyLockSpacing.sm) {

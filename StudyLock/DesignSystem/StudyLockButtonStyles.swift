@@ -50,17 +50,29 @@ private struct PrimaryActionButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(StudyLockTypography.bodyMedium)
+            .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(resolvedForeground)
-            .padding(.horizontal, StudyLockSpacing.md)
-            .padding(.vertical, StudyLockSpacing.xs + 1)
-            .frame(minHeight: 28)
+            .padding(.horizontal, StudyLockSpacing.md + 2)
+            .padding(.vertical, StudyLockSpacing.xs)
+            .frame(minHeight: 34)
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
                     .fill(resolvedBackground)
             )
-            .scaleEffect(configuration.isPressed ? 0.99 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .overlay(
+                RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
+                    .stroke(Color.white.opacity(isEnabled ? 0.14 : 0), lineWidth: 1)
+            )
+            .shadow(
+                color: StudyLockTheme.primaryAccent.opacity(isEnabled ? (isHovered ? 0.28 : 0.18) : 0),
+                radius: isHovered ? 12 : 7,
+                x: 0,
+                y: 4
+            )
+            .contentShape(RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -91,8 +103,8 @@ private struct SecondaryActionButtonBody: View {
                     : StudyLockTheme.tertiaryText
             )
             .padding(.horizontal, StudyLockSpacing.md)
-            .padding(.vertical, StudyLockSpacing.xs + 1)
-            .frame(minHeight: 28)
+            .padding(.vertical, StudyLockSpacing.xs)
+            .frame(minHeight: 34)
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
                     .fill(
@@ -108,6 +120,8 @@ private struct SecondaryActionButtonBody: View {
                         lineWidth: isSelected ? 1.5 : 1
                     )
             )
+            .shadow(color: .black.opacity(0.035), radius: 4, x: 0, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous))
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -131,8 +145,8 @@ private struct DestructiveActionButtonBody: View {
             .font(StudyLockTypography.bodyMedium)
             .foregroundStyle(isEnabled ? StudyLockTheme.dangerCrimson : StudyLockTheme.tertiaryText)
             .padding(.horizontal, StudyLockSpacing.md)
-            .padding(.vertical, StudyLockSpacing.xs + 1)
-            .frame(minHeight: 28)
+            .padding(.vertical, StudyLockSpacing.xs)
+            .frame(minHeight: 34)
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
                     .fill(
@@ -176,7 +190,7 @@ private struct BrandIconButtonBody: View {
             )
             .padding(.horizontal, StudyLockSpacing.xs + 2)
             .padding(.vertical, StudyLockSpacing.xs)
-            .frame(minWidth: 30, minHeight: 28)
+            .frame(minWidth: 32, minHeight: 32)
             .background(
                 RoundedRectangle(cornerRadius: StudyLockSpacing.controlRadius, style: .continuous)
                     .fill(
@@ -192,6 +206,36 @@ private struct BrandIconButtonBody: View {
                         lineWidth: isSelected ? 1.5 : 1
                     )
             )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
+
+/// Quiet text action for "View all", "Change", and other low-emphasis
+/// navigation affordances.
+struct TertiaryActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        TertiaryActionButtonBody(configuration: configuration)
+    }
+}
+
+private struct TertiaryActionButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(isEnabled ? StudyLockTheme.accentText : StudyLockTheme.tertiaryText)
+            .padding(.horizontal, StudyLockSpacing.xs)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered ? StudyLockTheme.accentSelection : .clear)
+            )
+            .opacity(configuration.isPressed ? 0.7 : 1)
             .onHover { hovering in
                 isHovered = hovering
             }

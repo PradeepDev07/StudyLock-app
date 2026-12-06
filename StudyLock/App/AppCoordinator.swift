@@ -85,6 +85,7 @@ final class AppCoordinator {
     var showingQuitBlockedNotice = false
     var allowControlledQuit = false
     var pendingGuardianPrompt: GuardianPromptRequest?
+    var isCommandPalettePresented = false
 
     private var presentedCompletedSessionID: UUID?
 

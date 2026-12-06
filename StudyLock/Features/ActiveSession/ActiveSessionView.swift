@@ -11,9 +11,11 @@ struct ActiveSessionContainerView: View {
             SessionCompletionView(coordinator: coordinator, session: completed)
         } else {
             VStack(alignment: .leading, spacing: StudyLockSpacing.lg) {
-                Text("Active Session")
-                    .font(StudyLockTypography.pageTitle)
-                    .foregroundStyle(StudyLockTheme.primaryText)
+                PageHeader(
+                    "Live focus",
+                    title: "No session is running.",
+                    subtitle: "When a session starts, this becomes a quiet, full-attention timer."
+                )
 
                 CardContainer {
                     EmptyStateView(
@@ -57,17 +59,33 @@ struct ActiveSessionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: StudyLockSpacing.xl) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: StudyLockSpacing.md) {
-                    activeSessionHeaderTitle
-                    Spacer(minLength: StudyLockSpacing.md)
-                    activeSessionHeaderControls
-                }
-
-                VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                    activeSessionHeaderTitle
-                    activeSessionHeaderControls
+        VStack(alignment: .leading, spacing: 20) {
+            PageHeader(
+                "Live focus",
+                title: session.name,
+                subtitle: session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "One block. One screen. Everything else can wait."
+                    : session.goal
+            ) {
+                WrappingFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                    StatusBadge(
+                        title: engine.integrityStatus.displayTitle,
+                        systemImage: integrityBadgeIcon,
+                        tone: integrityBadgeTone
+                    )
+                    if let snapshot {
+                        StatusBadge(
+                            title: snapshot.environmentName,
+                            systemImage: "square.stack.3d.up.fill",
+                            tone: .brand
+                        )
+                    }
+                    Button {
+                        coordinator.openStudyBrowser()
+                    } label: {
+                        Label("Study browser", systemImage: "globe")
+                    }
+                    .buttonStyle(PrimaryActionButtonStyle())
                 }
             }
 
@@ -80,61 +98,7 @@ struct ActiveSessionView: View {
                 }
             }
 
-            CardContainer(padding: StudyLockSpacing.xxl) {
-                VStack(spacing: StudyLockSpacing.lg) {
-                    Text("REMAINING TIME")
-                        .font(StudyLockTypography.badge)
-                        .foregroundStyle(StudyLockTheme.tertiaryText)
-                        .tracking(1.2)
-
-                    Text(DurationFormatting.countdownString(for: engine.remainingSeconds))
-                        .font(StudyLockTypography.heroTimer)
-                        .foregroundStyle(StudyLockTheme.primaryText)
-                        .contentTransition(.numericText())
-                        .accessibilityLabel("Remaining time")
-                        .accessibilityValue(DurationFormatting.countdownString(for: engine.remainingSeconds))
-
-                    VStack(spacing: StudyLockSpacing.xs) {
-                        ProgressView(value: engine.progress)
-                            .progressViewStyle(.linear)
-                            .tint(StudyLockTheme.primaryAccent)
-                            .frame(maxWidth: 480)
-                            .accessibilityLabel("Session progress")
-                            .accessibilityValue("\(Int((engine.progress * 100).rounded())) percent")
-
-                        Text("\(Int((engine.progress * 100).rounded()))% complete")
-                            .font(StudyLockTypography.caption)
-                            .foregroundStyle(StudyLockTheme.secondaryText)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-
-            LazyVGrid(columns: ResponsiveGridMetrics.metricAdaptiveColumns, spacing: StudyLockSpacing.md) {
-                MetricTileView(
-                    title: "Started At",
-                    value: startedAtText,
-                    subtitle: "Actual start timestamp",
-                    systemImage: "play.circle.fill",
-                    tone: .brand
-                )
-
-                MetricTileView(
-                    title: "Planned End",
-                    value: plannedEndText,
-                    subtitle: "Target completion",
-                    systemImage: "flag.checkered",
-                    tone: .success
-                )
-
-                MetricTileView(
-                    title: "Configured Duration",
-                    value: DurationFormatting.humanDuration(seconds: session.durationSeconds),
-                    subtitle: snapshot?.restrictionPolicy.preset.title ?? session.strictness.title,
-                    systemImage: "timer",
-                    tone: .neutral
-                )
-            }
+            focusStage
 
             if coordinator.restrictionEngine.currentState == .uncertain || isIntegrityFailed {
                 uncertainRecoveryCard
@@ -179,57 +143,152 @@ struct ActiveSessionView: View {
         }
     }
 
-    private var activeSessionHeaderTitle: some View {
-        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-            StatusBadge(
-                title: "Active Session",
-                systemImage: "timer",
-                tone: .brand
+    private var focusStage: some View {
+        ZStack(alignment: .topLeading) {
+            focusStageBackdrop
+
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 8) {
+                    PulsingStatusDot(color: StudyLockTheme.activeEmerald)
+                    Text("SESSION IN PROGRESS")
+                        .font(.system(size: 9, weight: .semibold))
+                        .tracking(1.5)
+                        .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
+                    Spacer(minLength: 8)
+                    Label("Ends \(plannedEndText)", systemImage: "flag.checkered")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 36) {
+                        stageRing
+                        stageTimer
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minWidth: 580)
+
+                    VStack(alignment: .leading, spacing: 24) {
+                        stageRing
+                        stageTimer
+                    }
+                }
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.09))
+                    .frame(height: 1)
+
+                HStack(alignment: .top, spacing: 32) {
+                    stageStat(label: "STARTED", value: startedAtText, icon: "play.fill")
+                    stageStat(label: "PLANNED END", value: plannedEndText, icon: "flag.fill")
+                    stageStat(
+                        label: "POLICY",
+                        value: snapshot?.restrictionPolicy.preset.shortLabel ?? session.strictness.shortLabel,
+                        icon: "shield.lefthalf.filled"
+                    )
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(26)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 24, x: 0, y: 12)
+    }
+
+    private var focusStageBackdrop: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    StudyLockTheme.sidebarBackground,
+                    Color(red: 0.07, green: 0.078, blue: 0.088)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
 
-            Text(session.name)
-                .font(StudyLockTypography.pageTitle)
-                .foregroundStyle(StudyLockTheme.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, StudyLockSpacing.xxs)
+            Circle()
+                .fill(StudyLockTheme.primaryAccent.opacity(0.22))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: 300, y: -120)
 
-            if !session.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(session.goal)
-                    .font(StudyLockTypography.body)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Circle()
+                .fill(StudyLockTheme.activeEmerald.opacity(0.08))
+                .frame(width: 280, height: 280)
+                .blur(radius: 80)
+                .offset(x: -280, y: 190)
         }
     }
 
-    private var activeSessionHeaderControls: some View {
-        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
-            StatusBadge(
-                title: engine.integrityStatus.displayTitle,
-                systemImage: integrityBadgeIcon,
-                tone: integrityBadgeTone
+    private var stageRing: some View {
+        ZStack {
+            FocusRing(
+                progress: engine.progress,
+                lineWidth: 13,
+                tint: StudyLockTheme.primaryAccent,
+                track: Color.white.opacity(0.10)
             )
 
-            StatusBadge(
-                title: coordinator.guardianService.isConfigured ? "Guardian Protected" : "No Guardian Configured",
-                systemImage: coordinator.guardianService.isConfigured ? "lock.shield.fill" : "shield.slash",
-                tone: coordinator.guardianService.isConfigured ? .success : .neutral
-            )
-
-            if let snapshot {
-                StatusBadge(
-                    title: "Snapshot: \(snapshot.environmentName)",
-                    systemImage: "camera.aperture",
-                    tone: .neutral
-                )
+            VStack(spacing: 4) {
+                Text("\(Int((engine.progress * 100).rounded()))%")
+                    .font(.system(size: 38, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(StudyLockTheme.sidebarText)
+                Text("COMPLETE")
+                    .font(.system(size: 8, weight: .semibold))
+                    .tracking(1.3)
+                    .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
             }
+        }
+        .frame(width: 176, height: 176)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Session progress")
+        .accessibilityValue("\(Int((engine.progress * 100).rounded())) percent")
+    }
 
-            Button {
-                coordinator.openStudyBrowser()
-            } label: {
-                Label("Open Study Browser", systemImage: "globe")
+    private var stageTimer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("REMAINING")
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(1.5)
+                .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
+
+            Text(DurationFormatting.countdownString(for: engine.remainingSeconds))
+                .font(.system(size: 60, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(StudyLockTheme.sidebarText)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityLabel("Remaining time")
+                .accessibilityValue(DurationFormatting.countdownString(for: engine.remainingSeconds))
+
+            Text("The lock is doing its job. Stay with the work.")
+                .font(.system(size: 12))
+                .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func stageStat(label: String, value: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(StudyLockTheme.primaryAccent)
+                Text(label)
+                    .font(.system(size: 8, weight: .semibold))
+                    .tracking(1.1)
+                    .foregroundStyle(StudyLockTheme.sidebarSecondaryText)
             }
-            .buttonStyle(PrimaryActionButtonStyle())
+            Text(value)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(StudyLockTheme.sidebarText)
+                .lineLimit(1)
         }
     }
 

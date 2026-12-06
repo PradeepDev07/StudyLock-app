@@ -67,6 +67,8 @@ struct SessionSetupView: View {
                 }
             }
 
+            sessionBrief
+
             environmentSelectionCard
 
             sessionBasicsCard
@@ -81,22 +83,43 @@ struct SessionSetupView: View {
                 } : nil
             )
 
-            CardContainer {
-                AllowedAppsSectionEditor(
-                    allowedApplications: $coordinator.sessionDraft.allowedApplications,
-                    catalog: coordinator.applicationCatalog,
-                    isEditable: isEditable
-                )
-            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    CardContainer {
+                        AllowedAppsSectionEditor(
+                            allowedApplications: $coordinator.sessionDraft.allowedApplications,
+                            catalog: coordinator.applicationCatalog,
+                            isEditable: isEditable
+                        )
+                    }
+                    .frame(maxWidth: .infinity)
 
-            CardContainer {
-                AllowedWebsitesSectionEditor(
-                    allowedWebsites: $coordinator.sessionDraft.allowedWebsites,
-                    isEditable: isEditable
-                )
-            }
+                    CardContainer {
+                        AllowedWebsitesSectionEditor(
+                            allowedWebsites: $coordinator.sessionDraft.allowedWebsites,
+                            isEditable: isEditable
+                        )
+                    }
+                    .frame(maxWidth: .infinity)
+                }
 
-            sessionSummaryCard
+                VStack(alignment: .leading, spacing: 14) {
+                    CardContainer {
+                        AllowedAppsSectionEditor(
+                            allowedApplications: $coordinator.sessionDraft.allowedApplications,
+                            catalog: coordinator.applicationCatalog,
+                            isEditable: isEditable
+                        )
+                    }
+
+                    CardContainer {
+                        AllowedWebsitesSectionEditor(
+                            allowedWebsites: $coordinator.sessionDraft.allowedWebsites,
+                            isEditable: isEditable
+                        )
+                    }
+                }
+            }
 
             developerTestingCard
 
@@ -127,51 +150,120 @@ struct SessionSetupView: View {
     }
 
     private var headerBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: StudyLockSpacing.md) {
-                setupHeaderTitle
-                Spacer(minLength: StudyLockSpacing.sm)
-                setupHeaderActions
-            }
+        PageHeader(
+            "Session composer",
+            title: "Build a focused block.",
+            subtitle: composerSubtitle
+        ) {
+            WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
+                Button("Manage environments") {
+                    coordinator.navigate(to: .environments)
+                }
+                .buttonStyle(SecondaryActionButtonStyle())
 
-            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                setupHeaderTitle
-                setupHeaderActions
+                Button("Cancel") {
+                    coordinator.cancelConfiguration()
+                }
+                .buttonStyle(SecondaryActionButtonStyle())
+                .disabled(!isEditable)
             }
         }
     }
 
-    private var setupHeaderTitle: some View {
-        VStack(alignment: .leading, spacing: StudyLockSpacing.xxs) {
-            Text("Configure Study Session")
-                .font(StudyLockTypography.pageTitle)
-                .foregroundStyle(StudyLockTheme.primaryText)
+    private var composerSubtitle: String {
+        if let presetName = coordinator.sessionDraft.sourcePresetName {
+            return "Starting from \(presetName). Adjust anything before you begin."
+        }
+        return "Choose a space, set a boundary, and let the lock hold it."
+    }
 
-            if let presetName = coordinator.sessionDraft.sourcePresetName {
-                Text("Loaded from: \(presetName)")
-                    .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.accentText)
-            } else {
-                Text("Choose a study environment, duration, and restriction policy.")
-                    .font(StudyLockTypography.body)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
+    private var sessionBrief: some View {
+        CardContainer(padding: 18) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 24) {
+                    briefDetails
+                    Spacer(minLength: 16)
+                    briefStartAction
+                }
+
+                VStack(alignment: .leading, spacing: 16) {
+                    briefDetails
+                    briefStartAction
+                }
+            }
+        }
+    }
+
+    private var briefDetails: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("SESSION BRIEF")
+                .font(StudyLockTypography.eyebrow)
+                .tracking(1.5)
+                .foregroundStyle(StudyLockTheme.accentText)
+
+            Text(coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "Untitled session"
+                 : coordinator.sessionDraft.name)
+                .font(StudyLockTypography.sectionTitle)
+                .foregroundStyle(StudyLockTheme.primaryText)
+                .lineLimit(2)
+
+            WrappingFlowLayout(horizontalSpacing: 22, verticalSpacing: 10) {
+                briefMetric("Duration", "\(coordinator.sessionDraft.durationMinutes) min")
+                briefMetric("Policy", activePolicy.preset.shortLabel)
+                briefMetric(
+                    "Allowed",
+                    "\(coordinator.sessionDraft.allowedApplications.count) apps · \(coordinator.sessionDraft.allowedWebsites.count) sites"
+                )
+                briefMetric(
+                    "Guardian",
+                    coordinator.guardianService.isConfigured ? "On" : "Off"
+                )
+            }
+        }
+    }
+
+    private func briefMetric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased())
+                .font(.system(size: 8.5, weight: .semibold))
+                .tracking(1.0)
+                .foregroundStyle(StudyLockTheme.tertiaryText)
+            Text(value)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(StudyLockTheme.primaryText)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var briefStartAction: some View {
+        if preflightStatusSummary.tone == .authorizationRequired {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("App Guard needs attention", systemImage: "exclamationmark.shield.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(StudyLockTheme.warningAmber)
+                Text("Review the preflight status below before starting a locked session.")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
+            .frame(maxWidth: 250, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    coordinator.startSession()
+                } label: {
+                    Label("Lock in for \(coordinator.sessionDraft.durationMinutes) minutes", systemImage: "lock.fill")
+                }
+                .buttonStyle(PrimaryActionButtonStyle())
+                .disabled(!isEditable || !validationErrors.isEmpty)
 
-    private var setupHeaderActions: some View {
-        WrappingFlowLayout(horizontalSpacing: StudyLockSpacing.xs, verticalSpacing: StudyLockSpacing.xs) {
-            Button("Manage Environments") {
-                coordinator.navigate(to: .environments)
+                Text("Starts the timer and restores everything when it ends.")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(StudyLockTheme.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(SecondaryActionButtonStyle())
-
-            Button("Cancel") {
-                coordinator.cancelConfiguration()
-            }
-            .buttonStyle(SecondaryActionButtonStyle())
-            .disabled(!isEditable)
         }
     }
 
@@ -378,68 +470,6 @@ struct SessionSetupView: View {
         )
     }
 
-    private var sessionSummaryCard: some View {
-        CardContainer {
-            VStack(alignment: .leading, spacing: StudyLockSpacing.sm) {
-                Text("Pre-Session Summary")
-                    .font(StudyLockTypography.sectionTitle)
-                    .foregroundStyle(StudyLockTheme.primaryText)
-
-                summaryRow(
-                    label: "Session",
-                    value: coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? "Untitled"
-                        : coordinator.sessionDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-                summaryRow(label: "Duration", value: "\(coordinator.sessionDraft.durationMinutes) minutes")
-                summaryRow(label: "Policy", value: activePolicy.preset.title)
-                summaryRow(
-                    label: "Guardian Gate",
-                    value: coordinator.guardianService.isConfigured
-                        ? "Active (Guardian password required to end early or quit)"
-                        : "Not configured (Configure in Settings for Guardian password accountability)"
-                )
-                summaryRow(
-                    label: "Allowed Apps",
-                    value: coordinator.sessionDraft.allowedApplications.isEmpty
-                        ? "StudyLock only"
-                        : coordinator.sessionDraft.allowedApplications.map(\.displayName).joined(separator: ", ")
-                )
-                summaryRow(
-                    label: "Allowed Websites",
-                    value: coordinator.sessionDraft.allowedWebsites.isEmpty
-                        ? "None (all external sites blocked in Study Browser)"
-                        : coordinator.sessionDraft.allowedWebsites.map(\.domain).joined(separator: ", ")
-                )
-            }
-        }
-    }
-
-    private func summaryRow(label: String, value: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: StudyLockSpacing.sm) {
-                Text(label)
-                    .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
-                    .frame(width: 120, alignment: .leading)
-                Text(value)
-                    .font(StudyLockTypography.bodyMedium)
-                    .foregroundStyle(StudyLockTheme.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .font(StudyLockTypography.caption)
-                    .foregroundStyle(StudyLockTheme.secondaryText)
-                Text(value)
-                    .font(StudyLockTypography.bodyMedium)
-                    .foregroundStyle(StudyLockTheme.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
 
     private var developerTestingCard: some View {
         CardContainer(padding: StudyLockSpacing.md) {

@@ -119,6 +119,51 @@ struct StudyLockApp: App {
         .defaultSize(width: 1180, height: 760)
         .commands {
             SidebarCommands()
+
+            CommandGroup(replacing: .newItem) {
+                Button("New Study Session") {
+                    coordinator.openNewSession()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
+
+            CommandGroup(after: .sidebar) {
+                Divider()
+                Button("Quick Open…") {
+                    coordinator.isCommandPalettePresented = true
+                }
+                .keyboardShortcut("k", modifiers: .command)
+            }
+
+            CommandMenu("Go") {
+                Button("Dashboard") { coordinator.navigate(to: .dashboard) }
+                    .keyboardShortcut("1", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.dashboard))
+                Button("New Session") { coordinator.navigate(to: .sessionSetup) }
+                    .keyboardShortcut("2", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.sessionSetup))
+                Button("Active Session") { coordinator.navigate(to: .activeSession) }
+                    .keyboardShortcut("3", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.activeSession))
+                Button("Study Browser") { coordinator.navigate(to: .browser) }
+                    .keyboardShortcut("4", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.browser))
+                Divider()
+                Button("Environments") { coordinator.navigate(to: .environments) }
+                    .keyboardShortcut("5", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.environments))
+                Button("Presets") { coordinator.navigate(to: .presets) }
+                    .keyboardShortcut("6", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.presets))
+                Button("History") { coordinator.navigate(to: .history) }
+                    .keyboardShortcut("7", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.history))
+                Divider()
+                Button("Settings") { coordinator.navigate(to: .settings) }
+                    .keyboardShortcut("8", modifiers: .command)
+                    .disabled(!coordinator.visibleSidebarSections.contains(.settings))
+            }
+
             CommandGroup(replacing: .appTermination) {
                 Button("Quit StudyLock") {
                     NSApplication.shared.terminate(nil)

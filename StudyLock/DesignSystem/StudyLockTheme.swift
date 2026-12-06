@@ -24,4 +24,11 @@ enum StudyLockTheme {
     static var activeEmerald: Color { AppTheme.colors.activeEmerald }
     static var warningAmber: Color { AppTheme.colors.warningAmber }
     static var dangerCrimson: Color { AppTheme.colors.dangerCrimson }
+
+    // Ink sidebar tokens, intentionally theme-independent.
+    static var sidebarText: Color { AppTheme.colors.sidebarText }
+    static var sidebarSecondaryText: Color { AppTheme.colors.sidebarSecondaryText }
+    static var sidebarHover: Color { AppTheme.colors.sidebarHover }
+    static var sidebarSelected: Color { AppTheme.colors.sidebarSelected }
+    static var sidebarHairline: Color { AppTheme.colors.sidebarHairline }
 }

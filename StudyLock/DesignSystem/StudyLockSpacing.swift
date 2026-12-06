@@ -9,9 +9,9 @@ enum StudyLockSpacing {
     static let xl: CGFloat = 24
     static let xxl: CGFloat = 32
 
-    static let cardRadius: CGFloat = 12
-    static let controlRadius: CGFloat = 8
-    static let badgeRadius: CGFloat = 6
-    static let pagePadding: CGFloat = 24
-    static let maxContentWidth: CGFloat = 1040
+    static let cardRadius: CGFloat = 18
+    static let controlRadius: CGFloat = 10
+    static let badgeRadius: CGFloat = 7
+    static let pagePadding: CGFloat = 28
+    static let maxContentWidth: CGFloat = 1120
 }

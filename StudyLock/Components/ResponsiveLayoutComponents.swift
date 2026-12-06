@@ -136,7 +136,24 @@ struct SectionContentContainer<Content: View>: View {
                     .padding(.vertical, StudyLockSpacing.pagePadding)
                     .frame(maxWidth: .infinity, alignment: .top)
             }
-            .background(StudyLockTheme.canvasBackground)
+            .background(
+                ZStack {
+                    StudyLockTheme.canvasBackground
+                    RadialGradient(
+                        colors: [StudyLockTheme.primaryAccent.opacity(0.055), .clear],
+                        center: .topTrailing,
+                        startRadius: 10,
+                        endRadius: 680
+                    )
+                    RadialGradient(
+                        colors: [StudyLockTheme.elevatedSurface.opacity(0.5), .clear],
+                        center: .bottomLeading,
+                        startRadius: 10,
+                        endRadius: 520
+                    )
+                }
+                .ignoresSafeArea()
+            )
         }
         .background(StudyLockTheme.canvasBackground)
     }
